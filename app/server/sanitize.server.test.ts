@@ -41,6 +41,16 @@ describe("CSS image URLs", () => {
     expect(html).toContain("@media (max-width:600px)");
   });
 
+  it("does not change a name in a URL or in a string", () => {
+    const html = clean(
+      `<style>.a{background:url("https://cdn.example/image-set(1).png")} .b{background:url(https://cdn.example/@import.png)} .c{font-family:"image-set(x)"}</style>`,
+    );
+    expect(html).toContain("/api/image?url=https%3A%2F%2Fcdn.example%2Fimage-set(1).png");
+    expect(html).toContain("/api/image?url=https%3A%2F%2Fcdn.example%2F%40import.png");
+    expect(html).toContain('"image-set(x)"');
+    expect(html).not.toContain("blocked-");
+  });
+
   it("keeps a property named src and other functions", () => {
     const html = clean(`<style>.a{color:rgb(1,2,3)} @font-face{font-family:x;src:url(data:font/woff2;base64,AA)}</style>`);
     expect(html).toContain("rgb(1,2,3)");

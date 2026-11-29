@@ -77,16 +77,25 @@ function unescapeCss(value: string) {
   });
 }
 
-// A CSS function name, which can have escapes, as in "\69mage-set(". The
-// match starts only at the start of a name, and each character can match only
-// one branch, so a long name in an email cannot make the match slow.
-const CSS_FUNCTION = /(?<![\w\\-])((?:[\w-]|\\(?:[0-9a-f]{1,6}(?![0-9a-f])\s?|[^0-9a-f\n]))+)\(/gi;
+// A CSS name, which can have escapes, as in "\69mage-set". Each character can
+// match only one branch, so a long name in an email cannot make the match slow.
+const CSS_NAME = String.raw`(?:[\w-]|\\(?:[0-9a-f]{1,6}(?![0-9a-f])\s?|[^0-9a-f\n]))+`;
+// A quoted CSS string. Its text is not CSS, so the scan skips it.
+const CSS_STRING = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'`;
+/**
+ * One scan from left to right: a url() (groups 1 to 3), a string (4), an
+ * at-rule name (5), or a function name (6). A url() or a string is one
+ * token, so a name in a URL, as in "https://cdn.example/image-set(1).png",
+ * does not count. A function name starts only at the start of a name.
+ */
+const CSS_TOKEN = new RegExp(
+  `${CSS_URL.source}|(${CSS_STRING})|@(${CSS_NAME})|(?<![\\w\\\\-])(${CSS_NAME})\\(`,
+  "gi",
+);
 // Functions that load an image from a URL in a string, with no url(), or
 // that contain such images. The proxy cannot change those URLs, so the
 // functions go. src() is the newer name of url().
 const STRING_URL_FUNCTIONS = /^(?:-webkit-)?(?:image-set|cross-fade)$|^src$/i;
-// An at-rule name, which can also have escapes, as in "@\69mport".
-const CSS_AT_RULE = /@((?:[\w-]|\\(?:[0-9a-f]{1,6}(?![0-9a-f])\s?|[^0-9a-f\n]))+)/gi;
 
 /**
  * Changes the remote URLs in CSS to proxy URLs, and removes the CSS that
@@ -95,19 +104,26 @@ const CSS_AT_RULE = /@((?:[\w-]|\\(?:[0-9a-f]{1,6}(?![0-9a-f])\s?|[^0-9a-f\n]))+
  * reads "\75 rl(" as "url(", but CSS_URL finds only the plain name.
  */
 function proxyCssUrls(css: string) {
-  return css
-    .replace(CSS_AT_RULE, (match, name: string) =>
-      name.includes("\\") || /^import$/i.test(name) ? "@blocked-rule" : match,
-    )
-    .replace(CSS_FUNCTION, (match, name: string) =>
-      name.includes("\\") || STRING_URL_FUNCTIONS.test(name) ? "blocked-function(" : match,
-    )
-    .replace(CSS_URL, (match, double?: string, single?: string, bare?: string) => {
+  return css.replace(
+    CSS_TOKEN,
+    (
+      match,
+      double: string | undefined,
+      single: string | undefined,
+      bare: string | undefined,
+      string: string | undefined,
+      atRule: string | undefined,
+      fn: string | undefined,
+    ) => {
+      if (string !== undefined) return match;
+      if (atRule !== undefined) return atRule.includes("\\") || /^import$/i.test(atRule) ? "@blocked-rule" : match;
+      if (fn !== undefined) return fn.includes("\\") || STRING_URL_FUNCTIONS.test(fn) ? "blocked-function(" : match;
       const url = unescapeCss(double ?? single ?? bare ?? "");
       const safe = emailImageUrl(url);
       // A proxy URL has no double quote, backslash, or line break, so it needs no escape here.
       return safe === url ? match : `url("${safe}")`;
-    });
+    },
+  );
 }
 
 /**
