@@ -106,6 +106,8 @@ interface MailContextValue {
   /** Closes the compose window and deletes its draft. */
   discardCompose(): void;
   send(draft: ComposeDraft, files: File[]): void;
+  /** The files of a message that came back to the composer after Undo or a failed send. */
+  keptFiles(composeId: string): File[];
   /** Saves the draft on the mail server after a pause. A composer calls this on each change. */
   syncDraft(draft: ComposeDraft): void;
   /** Deletes the draft from the mail server. */
@@ -195,6 +197,9 @@ export function MailProvider({
   const [compose, setCompose] = useState<ComposeDraft | null>(null);
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number | null>>({});
   const sends = useRef(new Map<string, PendingSend>());
+  // Undo and Edit open the message again. Its files come back to the composer from here.
+  const kept = useRef(new Map<string, File[]>());
+  const keptFiles = useCallback((composeId: string) => kept.current.get(composeId) ?? [], []);
   const lastUndo = useRef<(() => void) | null>(null);
 
   const accountMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
@@ -376,6 +381,7 @@ export function MailProvider({
     (composeId: string) => {
       clearTimeout(syncs.current.get(composeId)?.timer);
       syncs.current.delete(composeId);
+      kept.current.delete(composeId);
       writeDraftId(composeId, undefined);
       setStatus(composeId, undefined);
     },
@@ -616,7 +622,13 @@ export function MailProvider({
         toast.error(error instanceof Error ? error.message : "The message did not send", {
           id: `send-${id}`,
           duration: Infinity,
-          action: { label: "Edit", onClick: () => updateCompose(draft) },
+          action: {
+            label: "Edit",
+            onClick: () => {
+              kept.current.set(draft.id, files);
+              updateCompose(draft);
+            },
+          },
         });
       }
     },
@@ -627,6 +639,7 @@ export function MailProvider({
     (draft: ComposeDraft, files: File[]) => {
       const timer = setTimeout(() => deliver(draft.id), UNDO_SEND_SECONDS * 1000);
       sends.current.set(draft.id, { draft, files, timer });
+      kept.current.delete(draft.id);
       // The send has the full message, so no more saves are necessary.
       const sync = syncs.current.get(draft.id);
       if (sync) {
@@ -652,6 +665,7 @@ export function MailProvider({
             clearTimeout(pending.timer);
             sends.current.delete(draft.id);
             if (sync) sync.closed = false;
+            kept.current.set(draft.id, pending.files);
             updateCompose(draft);
           },
         },
@@ -686,6 +700,7 @@ export function MailProvider({
     closeCompose,
     discardCompose,
     send,
+    keptFiles,
     syncDraft,
     discardDraft,
     draftStatus,

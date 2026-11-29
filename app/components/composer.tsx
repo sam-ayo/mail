@@ -72,9 +72,9 @@ export function Composer({
   autoFocus = "to",
   fill = false,
 }: ComposerProps) {
-  const { accounts, send, syncDraft, draftStatus } = useMail();
+  const { accounts, send, keptFiles, syncDraft, draftStatus } = useMail();
   const confirm = useConfirm();
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<File[]>(() => keptFiles(draft.id));
   const [error, setError] = useState<string | null>(null);
   const [showCopies, setShowCopies] = useState(!!(draft.cc || draft.bcc));
   const [dragging, setDragging] = useState(false);

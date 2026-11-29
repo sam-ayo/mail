@@ -588,7 +588,13 @@ function ThreadList({
 
   // A search runs after a short pause in the typing. Enter runs it at once.
   const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(searchTimer.current), []);
+  // A search that waits is for this folder. When you go to another folder, it must not
+  // run and bring you back. The stop occurs when the navigation starts, before the new folder loads.
+  const leaving = navigation.location && !`${navigation.location.pathname}/`.startsWith(`${base}/`);
+  useEffect(() => {
+    if (leaving) clearTimeout(searchTimer.current);
+  }, [leaving]);
+  useEffect(() => () => clearTimeout(searchTimer.current), [base]);
   function searchSoon(value: string) {
     clearTimeout(searchTimer.current);
     searchTimer.current = setTimeout(() => {
@@ -624,8 +630,18 @@ function ThreadList({
     return thread ? [thread] : [];
   }
 
+  /**
+   * The open conversation. The buttons of the open conversation act on it, not on the
+   * selection. The tab or the Unread filter can hide its row, so the full list is the fallback.
+   */
+  function openThreadRows(): ThreadSummary[] {
+    if (!openKey) return [];
+    const row = threads[openIndex] ?? allThreads.find((t) => threadKey(t.accountId, t.id) === openKey);
+    return row ? [row] : [];
+  }
+
   // A merged row sends the action to its copies too, but counts as one conversation.
-  function act(action: ThreadAction, rows = targetThreads(), direction: 1 | -1 = 1) {
+  function act(action: ThreadAction, rows = targetThreads(), direction: 1 | -1 = 1, keepSelection = false) {
     if (rows.length === 0) return;
     const refs: ThreadRef[] = rows.flatMap(threadRefs);
     const keys = new Set(refs.map((r) => threadKey(r.accountId, r.threadId)));
@@ -639,7 +655,9 @@ function ThreadList({
       else closeThread();
     }
     runAction(refs, action, { folder, count: rows.length });
-    setSelected(new Set());
+    // An action on the open conversation keeps the selection. Only a row that leaves the list goes out of it.
+    if (!keepSelection) setSelected(new Set());
+    else if (isRemoval(action, folder)) setSelected((current) => new Set([...current].filter((k) => !keys.has(k))));
   }
 
   function toggleStar() {
@@ -818,7 +836,7 @@ function ThreadList({
   const context: ListOutletContext = {
     folder,
     threads,
-    actOnOpenThread: (action) => act(action, targetThreads().slice(0, 1)),
+    actOnOpenThread: (action) => act(action, openThreadRows(), 1, true),
     openRelative: (offset) => move(offset),
     closeThread: singlePane ? swipeBack.back : closeThread,
   };
