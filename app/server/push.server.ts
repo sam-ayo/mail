@@ -172,6 +172,28 @@ export async function notifyHostedMessage(mailbox: string, messageId: string) {
   await Promise.all(accounts.map((account) => notifyNewThreads(account, [thread])));
 }
 
+/** The mail check reads the inbox in pages of this size. */
+const CHECK_PAGE = 10;
+/** The most pages of one check. Mail after this number of new threads gets no notification. */
+const CHECK_MAX_PAGES = 10;
+
+/**
+ * The newest inbox threads, up to the first thread that is not newer than
+ * `last`. More than one page of new mail can come between two checks.
+ */
+async function threadsSince(account: Account, last: number | undefined) {
+  const provider = providerFor(account);
+  const threads: ThreadSummary[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < CHECK_MAX_PAGES; page++) {
+    const result = await provider.listThreads({ folder: "inbox", limit: CHECK_PAGE, cursor });
+    threads.push(...result.threads);
+    if (last == null || !result.nextCursor || result.threads.some((t) => Date.parse(t.date) <= last)) break;
+    cursor = result.nextCursor;
+  }
+  return threads;
+}
+
 /**
  * Looks at the inbox of each account whose owner has a device with
  * notifications on or AI sorting on. It sorts each new unread thread, and
@@ -196,11 +218,13 @@ export async function checkNewMail() {
 
   const results = await mapLimit(accounts, 8, async (account) => {
     try {
-      const { threads } = await providerFor(account).listThreads({ folder: "inbox", limit: 10 });
       const last = checks.get(account.id);
+      const threads = await threadsSince(account, last);
       // The first check of an account only records the newest date. An empty inbox records the time now.
       const newest = Math.max(0, ...threads.map((t) => Date.parse(t.date))) || Date.now();
       const fresh = last == null ? [] : threads.filter((t) => t.unread && Date.parse(t.date) > last);
+      // The notifications go before the date moves. If they fail, the next check finds the same threads again.
+      await notifyNewThreads(account, fresh);
       if (last == null || newest > last) {
         await query(
           `INSERT INTO inbox_checks (account_id, newest, checked_at) VALUES ($1, $2, now())
@@ -208,7 +232,6 @@ export async function checkNewMail() {
           [account.id, new Date(newest).toISOString()],
         );
       }
-      await notifyNewThreads(account, fresh);
       return fresh.length;
     } catch (error) {
       console.error("Mail check failed", account.id, error);

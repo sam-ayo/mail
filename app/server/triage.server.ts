@@ -198,7 +198,16 @@ export async function aiSortingOn(userId: string) {
 export async function setAiSorting(userId: string, on: boolean) {
   await query("UPDATE users SET ai_sorting = $2 WHERE id = $1", [userId, on]);
   // The mail check did not sort new mail while AI sorting was off. The next open sorts the full inbox again.
-  if (on) await query("UPDATE accounts SET inbox_sorted_at = NULL, inbox_sort_cursor = NULL WHERE user_id = $1", [userId]);
+  // The reset also takes the lease from a run that continues. Its next save then finds no row and the run stops,
+  // so it cannot write its old cursor back or mark the inbox as sorted.
+  if (on) {
+    await query(
+      `UPDATE accounts SET inbox_sorted_at = NULL, inbox_sort_cursor = NULL, inbox_sort_checked = 0,
+         inbox_sort_run = NULL, inbox_sort_until = NULL
+       WHERE user_id = $1`,
+      [userId],
+    );
+  }
 }
 
 /** The most patterns in the list of important senders of a person. */

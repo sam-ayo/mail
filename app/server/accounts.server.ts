@@ -234,14 +234,19 @@ export async function getAccountById(accountId: string): Promise<Account | undef
  * Returns false when nothing changed.
  */
 export async function setAccountSignIn(userId: string, accountId: string, on: boolean) {
-  const rows = await query<{ id: string }>(
-    `UPDATE accounts SET can_sign_in = $3
-     WHERE user_id = $1 AND id = $2 AND provider <> 'demo'
-       AND ($3 OR EXISTS (SELECT 1 FROM accounts o WHERE o.user_id = $1 AND o.id <> $2 AND o.can_sign_in))
-     RETURNING id`,
-    [userId, accountId, on],
-  );
-  return rows.length > 0;
+  return transaction(async (client) => {
+    // Two changes at the same time must not each see the other account as a sign-in account.
+    // The lock on the workspace makes them run one after the other.
+    await client.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [userId]);
+    const { rows } = await client.query<{ id: string }>(
+      `UPDATE accounts SET can_sign_in = $3
+       WHERE user_id = $1 AND id = $2 AND provider <> 'demo'
+         AND ($3 OR EXISTS (SELECT 1 FROM accounts o WHERE o.user_id = $1 AND o.id <> $2 AND o.can_sign_in))
+       RETURNING id`,
+      [userId, accountId, on],
+    );
+    return rows.length > 0;
+  });
 }
 
 /**
