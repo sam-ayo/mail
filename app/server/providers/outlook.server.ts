@@ -10,7 +10,7 @@ import type {
 import type { Account } from "../accounts.server";
 import { accountWorks, setAccountStatus } from "../accounts.server";
 import { createTokenSource } from "../oauth/tokens.server";
-import { mapLimit, parseListUnsubscribe } from "../util.server";
+import { errorMessage, mapLimit, parseListUnsubscribe } from "../util.server";
 import type { ListOptions, MailProvider, OutgoingMessage, ThreadPage } from "./types";
 import { ProviderAuthError, ProviderError } from "./types";
 
@@ -248,19 +248,41 @@ export function createOutlookProvider(account: Account): MailProvider {
     return draft.singleValueExtendedProperties?.[0]?.value;
   }
 
-  async function sendDraft(draftId: string, message: OutgoingMessage) {
-    await mapLimit(message.attachments, 3, (attachment) =>
-      request(`/messages/${encodeURIComponent(draftId)}/attachments`, {
-        method: "POST",
-        body: JSON.stringify({
-          "@odata.type": "#microsoft.graph.fileAttachment",
-          name: attachment.filename,
-          contentType: attachment.contentType,
-          contentBytes: attachment.content.toString("base64"),
-        }),
-      }),
-    );
-    await request(`/messages/${encodeURIComponent(draftId)}/send`, { method: "POST" });
+  /**
+   * Attaches the files to the draft, then sends it. If a step fails, the draft
+   * goes back to how it was: the files that this try attached go, and a draft
+   * that this send made goes. Then a new try does not attach the files two
+   * times, and no extra draft stays. After a send, Graph moves the draft to
+   * Sent, so these deletes find nothing and change nothing.
+   */
+  async function sendDraft(draftId: string, message: OutgoingMessage, made = false) {
+    const draft = `/messages/${encodeURIComponent(draftId)}`;
+    const attached: string[] = [];
+    try {
+      await mapLimit(message.attachments, 3, async (attachment) => {
+        const { id } = await request<{ id: string }>(`${draft}/attachments`, {
+          method: "POST",
+          body: JSON.stringify({
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            name: attachment.filename,
+            contentType: attachment.contentType,
+            contentBytes: attachment.content.toString("base64"),
+          }),
+        });
+        attached.push(id);
+      });
+      await request(`${draft}/send`, { method: "POST" });
+    } catch (error) {
+      const undo = made
+        ? deleteDraft(draftId)
+        : Promise.all(
+            attached.map((id) => request(`${draft}/attachments/${encodeURIComponent(id)}`, { method: "DELETE" })),
+          );
+      await undo.catch((undoError: unknown) =>
+        console.error("Cannot undo a send that failed", account.id, errorMessage(undoError)),
+      );
+      throw error;
+    }
   }
 
   return {
@@ -449,11 +471,16 @@ export function createOutlookProvider(account: Account): MailProvider {
         return;
       }
       const draftId = await createDraft(message);
-      await request(`/messages/${encodeURIComponent(draftId)}`, {
-        method: "PATCH",
-        body: JSON.stringify(content(message)),
-      });
-      await sendDraft(draftId, message);
+      try {
+        await request(`/messages/${encodeURIComponent(draftId)}`, {
+          method: "PATCH",
+          body: JSON.stringify(content(message)),
+        });
+      } catch (error) {
+        await deleteDraft(draftId).catch(() => {});
+        throw error;
+      }
+      await sendDraft(draftId, message, true);
     },
 
     async saveDraft(message: OutgoingMessage, draftId?: string) {
