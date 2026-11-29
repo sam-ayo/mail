@@ -14,6 +14,7 @@ import {
   accountIdOf,
   checkAttachments,
   draftInput,
+  linkedFile,
   messageInput,
   resolveDraft,
   sendAgentEmail,
@@ -183,8 +184,21 @@ const UNSUBSCRIBE_LABELS = {
   website: "on the sender's website",
 } as const;
 
-const fileLine = (file: OutgoingAttachment) =>
-  `Attachment: ${file.filename} (${file.contentType}, ${file.content.length} bytes)`;
+interface ListedFile {
+  filename: string;
+  contentType: string;
+  /** null for a url file that is not downloaded yet. */
+  size: number | null;
+}
+
+const sized = (file: OutgoingAttachment): ListedFile => ({
+  filename: file.filename,
+  contentType: file.contentType,
+  size: file.content.length,
+});
+
+const fileLine = (file: ListedFile) =>
+  `Attachment: ${file.filename} (${file.contentType}, ${file.size === null ? "downloads when the email goes" : `${file.size} bytes`})`;
 
 export const listAccountsTool = server.tool(
   {
@@ -420,7 +434,7 @@ export const sendWithFiles = server.tool(
       "the same as for send_message. The tool checks the email and gives a single-use upload URL. Nothing is " +
       'sent yet. Then run the command with one -F "file=@<path>" for each file. That request attaches the files ' +
       "and sends the email, and its answer says if the email went. The server does not keep the files. " +
-      "Ask the user before you send, as for send_message. The limit is 25 MB in total. The URL expires after one hour.",
+      "Ask the user before you send, as for send_message. The limit is 25 MB in total. The URL expires after 10 minutes, so run the command at once.",
     inputSchema: messageInput,
     // The upload request sends the email.
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -456,8 +470,9 @@ export const composeMessage = server.tool(
     description:
       "Writes an email for the user to check before it goes. Nothing is sent. " +
       "The chat shows the email in a view where the user can edit it and press Send. " +
-      "The input is the same as for send_message. A url attachment downloads again when the user presses Send, " +
-      "so for a URL that expires soon, show the email in the chat and use send_message after the user approves.",
+      "The input is the same as for send_message. The server does not download a url attachment now: it downloads " +
+      "the file only when the user presses Send. So for a URL that expires soon, show the email in the chat " +
+      "and use send_message after the user approves.",
     inputSchema: messageInput,
     outputSchema: z.object({
       account_id: z.string(),
@@ -475,7 +490,7 @@ export const composeMessage = server.tool(
           z.object({
             filename: z.string(),
             mime_type: z.string(),
-            size: z.number(),
+            size: z.number().nullable().describe("null for a url file, which downloads only when the email goes."),
             source: z.enum(["original", "added"]).describe("original: a file of the forwarded message."),
           }),
         )
@@ -484,8 +499,9 @@ export const composeMessage = server.tool(
         .array(z.object({ account_id: z.string(), email: z.string() }))
         .describe("The accounts that can send this email."),
     }),
-    // It changes no mail, but it can download a file from a URL that the agent gives.
-    annotations: { ...READ_ONLY, openWorldHint: true },
+    // It changes no mail and sends no request to a URL that the agent gives. Only send_message
+    // (mail:send) downloads url files, so an email cannot make a read-only agent send data out.
+    annotations: READ_ONLY,
     securitySchemes: scopes("mail:read"),
     view: {
       name: "compose-message",
@@ -496,10 +512,18 @@ export const composeMessage = server.tool(
   (input, ctx) =>
     run(async () => {
       const userId = await workspaceOf(ctx.auth);
-      const [{ account, draft, original, added, to, cc, bcc, subject }, accounts] = await Promise.all([
-        resolveDraft(userId, input),
+      const inputs = input.attachments ?? [];
+      // A url file is only listed. send_message downloads it when the user presses Send.
+      const linked = inputs.map((file) => (file.url === undefined ? null : linkedFile(file)));
+      const [{ account, draft, original, added: loaded, to, cc, bcc, subject }, accounts] = await Promise.all([
+        resolveDraft(userId, { ...input, attachments: inputs.filter((file) => file.url === undefined) }),
         listAccounts(userId),
       ]);
+      // The added files in the order of the input, so that the view can match each one to its input.
+      const rest = [...loaded];
+      const added = linked.map((link) =>
+        link ? { filename: link.filename, contentType: link.contentType, size: null } : sized(rest.shift()!),
+      );
       const output = {
         account_id: account.id,
         mode: input.mode,
@@ -512,12 +536,12 @@ export const composeMessage = server.tool(
         body: input.body,
         quoted: draft.quoted?.text ?? null,
         attachments: [
-          ...original.map((file) => ({ file, source: "original" as const })),
+          ...original.map((file) => ({ file: sized(file), source: "original" as const })),
           ...added.map((file) => ({ file, source: "added" as const })),
         ].map(({ file, source }) => ({
           filename: file.filename,
           mime_type: file.contentType,
-          size: file.content.length,
+          size: file.size,
           source,
         })),
         // A reply stays in the account of its thread, so only a new email can change the sender.
@@ -533,7 +557,7 @@ export const composeMessage = server.tool(
         output.cc.length ? `Cc: ${output.cc.join(", ")}` : null,
         output.bcc.length ? `Bcc: ${output.bcc.join(", ")}` : null,
         `Subject: ${subject}`,
-        ...[...original, ...added].map(fileLine),
+        ...[...original.map(sized), ...added].map(fileLine),
         "",
         input.body,
       ].filter((line) => line !== null);

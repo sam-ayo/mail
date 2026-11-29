@@ -5,9 +5,6 @@ import type { AccountSummary, RenderedMessage } from "~/lib/mail";
 vi.mock("~/server/auth.server", () => ({
   requireUserId: vi.fn(async () => "user-1"),
 }));
-vi.mock("~/server/rate-limit.server", () => ({
-  rateLimit: vi.fn(async () => true),
-}));
 vi.mock("~/server/mail.server", () => ({
   forwardedAttachments: vi.fn(),
   sendMessage: vi.fn(),

@@ -631,21 +631,32 @@ function Notifications() {
       const { registration, publicKey } = await ready.current!;
       if (!publicKey) throw new Error("The server cannot send notifications yet");
       // The subscription asks for permission if necessary.
-      const subscription = await registration.pushManager
-        .subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) })
-        .catch((error) => {
-          if (Notification.permission !== "granted") return null;
-          throw error;
+      const subscribe = () =>
+        registration.pushManager
+          .subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) })
+          .catch((error) => {
+            if (Notification.permission !== "granted") return null;
+            throw error;
+          });
+      const save = (subscription: PushSubscription) =>
+        fetch("/api/push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(subscription.toJSON()),
         });
+      let subscription = await subscribe();
       if (!subscription) {
         setState(Notification.permission === "denied" ? "denied" : "off");
         return;
       }
-      const response = await fetch("/api/push", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(subscription.toJSON()),
-      });
+      let response = await save(subscription);
+      // 409: another workspace saved this subscription in this browser before. Make a new one.
+      if (response.status === 409) {
+        await subscription.unsubscribe();
+        subscription = await subscribe();
+        if (!subscription) throw new Error("The browser did not make a new subscription");
+        response = await save(subscription);
+      }
       if (!response.ok) throw new Error("The server did not save the subscription");
       setState("on");
     } catch (error) {

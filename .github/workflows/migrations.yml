@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9 # postgres:17
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -34,6 +34,15 @@ jobs:
       - run: scripts/migrate.sh
       - name: Run the migrations again (they must not run twice)
         run: scripts/migrate.sh | tee /dev/stderr | grep -qx "Done. 0 file(s) recorded."
+      # Supabase serves the public schema through its Data API. With RLS on and no policy, it shows no rows.
+      - name: Check that each table has row-level security
+        run: |
+          missing="$(psql "$DATABASE_URL" --no-psqlrc --tuples-only --no-align -c \
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND NOT rowsecurity")"
+          if [ -n "$missing" ]; then
+            echo "Turn on row-level security for these tables in a migration: $missing" >&2
+            exit 1
+          fi
 
   # The Deploy workflow puts main on the VM at the same time. Write migrations that the code
   # in production now can still use, because the new code can go live first.

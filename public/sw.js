@@ -54,9 +54,19 @@ async function networkFirst(event, fallback) {
   const { request } = event;
   try {
     const response = await fetch(request);
+    // A page that redirects to the sign-in page means that this browser has no
+    // session now: it logged out, logged out of all browsers, or the session
+    // ended. Then remove the saved mail.
+    if (response.redirected && new URL(response.url).pathname === "/welcome") {
+      event.waitUntil(signOutCleanup());
+      return response;
+    }
     // Save the copy in the background. A save reads the full body, and the
     // page streams, so a wait here would show nothing until the page ends.
-    if (response.ok && response.type === "basic") event.waitUntil(put(PAGES_CACHE, request, response.clone()));
+    // A redirected response is not the page of this URL, so it is not saved.
+    if (response.ok && response.type === "basic" && !response.redirected) {
+      event.waitUntil(put(PAGES_CACHE, request, response.clone()));
+    }
     return response;
   } catch (error) {
     const cached = await caches.match(request, { cacheName: PAGES_CACHE });
@@ -103,8 +113,14 @@ async function signOutCleanup() {
 }
 
 // The first page loads before the service worker starts. The page sends the
-// URLs that it loaded, so they are saved too.
+// URLs that it loaded, so they are saved too. The sign-in page sends
+// "signed-out", also after a client-side move to it, for example after "Log
+// out of all browsers".
 self.addEventListener("message", (event) => {
+  if (event.data?.type === "signed-out") {
+    event.waitUntil(signOutCleanup());
+    return;
+  }
   if (event.data?.type !== "cache-urls") return;
   event.waitUntil(
     Promise.all(

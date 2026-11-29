@@ -1,5 +1,5 @@
 import { deleteExpiredRateLimits } from "./rate-limit.server";
-import { deleteExpiredDemoUsers } from "./accounts.server";
+import { deleteExpiredDemoUsers, deleteUnusedOAuthClients } from "./accounts.server";
 import { randomToken } from "./crypto.server";
 import { query } from "./db.server";
 import { checkNewMail } from "./push.server";
@@ -8,13 +8,17 @@ import { deleteExpiredSummaries } from "./summary-cache.server";
 const jobs = {
   /** Sends push notifications for new mail in Gmail, Outlook, and IMAP accounts. */
   "check-mail": { seconds: 60, leaseSeconds: 2 * 60, run: checkNewMail },
-  /** Deletes old thread summaries and the old workspaces of the public demo. */
+  /** Deletes old thread summaries, the old workspaces of the public demo, and unused OAuth clients. */
   "expire-cache": {
     seconds: 24 * 60 * 60,
     leaseSeconds: 5 * 60,
     run: async () => {
       await deleteExpiredRateLimits();
-      return { deleted: await deleteExpiredSummaries(), demoWorkspaces: await deleteExpiredDemoUsers() };
+      return {
+        deleted: await deleteExpiredSummaries(),
+        demoWorkspaces: await deleteExpiredDemoUsers(),
+        oauthClients: await deleteUnusedOAuthClients(),
+      };
     },
   },
 };

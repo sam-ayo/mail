@@ -26,13 +26,13 @@ describe("send links", () => {
     expect(a.url).not.toBe(b.url);
   });
 
-  it("expires after one hour", () => {
+  it("expires after 10 minutes", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-27T12:00:00Z"));
     const { url } = createSendLink("user-1", "client-1", input);
-    vi.setSystemTime(new Date("2026-11-27T12:59:00Z"));
+    vi.setSystemTime(new Date("2026-11-27T12:09:00Z"));
     expect(() => openSendLink(tokenOf(url))).not.toThrow();
-    vi.setSystemTime(new Date("2026-11-27T13:00:01Z"));
+    vi.setSystemTime(new Date("2026-11-27T12:10:01Z"));
     expect(() => openSendLink(tokenOf(url))).toThrow("expired");
   });
 

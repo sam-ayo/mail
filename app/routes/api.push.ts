@@ -2,7 +2,7 @@ import { data } from "react-router";
 import { requireUserId } from "~/server/auth.server";
 import { env } from "~/server/env.server";
 import type { PushSubscriptionInput } from "~/server/push.server";
-import { deleteSubscription, pushConfigured, saveSubscription } from "~/server/push.server";
+import { deleteSubscription, pushConfigured, saveSubscription, SubscriptionTaken } from "~/server/push.server";
 import type { Route } from "./+types/api.push";
 
 /** The public key that the browser needs to make a subscription. */
@@ -48,6 +48,11 @@ export async function action({ request }: Route.ActionArgs) {
   }
   const { p256dh, auth } = body?.keys ?? {};
   if (typeof p256dh !== "string" || typeof auth !== "string") throw data("Invalid subscription", { status: 400 });
-  await saveSubscription(userId, { endpoint, keys: { p256dh, auth } });
+  try {
+    await saveSubscription(userId, { endpoint, keys: { p256dh, auth } });
+  } catch (error) {
+    if (error instanceof SubscriptionTaken) throw data(error.message, { status: 409 });
+    throw error;
+  }
   return new Response(null, { status: 204 });
 }

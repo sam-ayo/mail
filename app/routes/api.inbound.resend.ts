@@ -1,3 +1,4 @@
+import { BodyTooLarge, readLimited } from "~/server/body.server";
 import { env } from "~/server/env.server";
 import { resolvePendingMessageIds, storeMessage } from "~/server/providers/hosted.server";
 import { notifyHostedMessage } from "~/server/push.server";
@@ -8,8 +9,21 @@ import type { Route } from "./+types/api.inbound.resend";
 
 // Resend calls this webhook for each email that comes to the hosted domain.
 // An error response makes Resend send the webhook again later.
+/**
+ * The webhook event is small JSON: the email itself downloads later. Anyone
+ * can call this URL, so the server reads at most this size before it checks
+ * the signature.
+ */
+const MAX_EVENT_BYTES = 1024 * 1024;
+
 export async function action({ request }: Route.ActionArgs) {
-  const body = await request.text();
+  let body: string;
+  try {
+    body = new TextDecoder().decode(await readLimited(request, MAX_EVENT_BYTES));
+  } catch (error) {
+    if (error instanceof BodyTooLarge) return new Response("Payload too large", { status: 413 });
+    throw error;
+  }
   if (!verifyWebhook(request.headers, body)) return new Response("Invalid signature", { status: 401 });
 
   const event = JSON.parse(body) as { type?: string; data?: { email_id?: string } };
