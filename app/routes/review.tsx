@@ -3,6 +3,7 @@ import { data, Form, redirect } from "react-router";
 import { Logo, inputClass } from "~/components/ui";
 import { redirectWithError, startSession } from "~/server/auth.server";
 import { createDemoWorkspace } from "~/server/demo-accounts.server";
+import { limitedFormData } from "~/server/body.server";
 import { env } from "~/server/env.server";
 import { rateLimit } from "~/server/rate-limit.server";
 import { clientIp, safeReturnTo } from "~/server/util.server";
@@ -33,7 +34,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export async function action({ request }: Route.ActionArgs) {
   if (!env.reviewPassword) throw new Response("Not found", { status: 404 });
-  const form = await request.formData();
+  const form = await limitedFormData(request);
   const returnTo = safeReturnTo(String(form.get("returnTo") ?? ""), "/mail");
   if (!(await rateLimit(`review-ip:${clientIp(request)}`, 10, 15 * 60))) {
     const session = await getSession(request);

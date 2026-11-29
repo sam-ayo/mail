@@ -3,6 +3,13 @@
 mail.samayo.me, mail.demo.samayo.me {
 	encode zstd gzip
 
+	# The largest request is an email with 25 MB of files: about 26 MB in a
+	# multipart form, or about 34 MB as base64 in the JSON of an MCP tool call.
+	# Without a limit, Node.js reads a body of any size into memory.
+	request_body {
+		max_size 40MB
+	}
+
 	header {
 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
 		X-Content-Type-Options "nosniff"

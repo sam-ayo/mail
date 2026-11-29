@@ -1,5 +1,6 @@
 import { parse, serialize } from "parse5";
 import sanitizeHtml from "sanitize-html";
+import { FRAME_IMAGE_SOURCES } from "~/lib/mail";
 import { proxiedImageUrl } from "./image-proxy.server";
 
 // Selectors for quoted replies from common mail clients. The reading pane
@@ -55,7 +56,10 @@ html.dark body :is(img,video,picture,svg,[background],[style*="background-image"
 // The frame loads nothing from other servers. Remote images go through the
 // app's image proxy, so senders do not get the reader's IP address. Remote
 // stylesheets and fonts do not load, and the email shows with other fonts.
-const CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:";
+// Images load only from the image proxy and the attachment route. Other paths
+// of the app would get the session cookie, so an email could start an action
+// of the app when it opens. The browser fills in the sources (withFrameOrigin).
+const CSP = `default-src 'none'; img-src ${FRAME_IMAGE_SOURCES} data:; style-src 'unsafe-inline'; font-src data:`;
 
 // A url() in CSS: in double quotes, in single quotes, or with no quotes. A
 // quoted URL can have parentheses. A URL with no quotes can have them only
@@ -73,14 +77,37 @@ function unescapeCss(value: string) {
   });
 }
 
-/** Changes the remote URLs in CSS to proxy URLs. */
+// A CSS function name, which can have escapes, as in "\69mage-set(". The
+// match starts only at the start of a name, and each character can match only
+// one branch, so a long name in an email cannot make the match slow.
+const CSS_FUNCTION = /(?<![\w\\-])((?:[\w-]|\\(?:[0-9a-f]{1,6}(?![0-9a-f])\s?|[^0-9a-f\n]))+)\(/gi;
+// Functions that load an image from a URL in a string, with no url(), or
+// that contain such images. The proxy cannot change those URLs, so the
+// functions go. src() is the newer name of url().
+const STRING_URL_FUNCTIONS = /^(?:-webkit-)?(?:image-set|cross-fade)$|^src$/i;
+// An at-rule name, which can also have escapes, as in "@\69mport".
+const CSS_AT_RULE = /@((?:[\w-]|\\(?:[0-9a-f]{1,6}(?![0-9a-f])\s?|[^0-9a-f\n]))+)/gi;
+
+/**
+ * Changes the remote URLs in CSS to proxy URLs, and removes the CSS that
+ * could load a URL past the proxy: the functions that load a URL from a
+ * string, @import, and function and at-rule names with escapes. A browser
+ * reads "\75 rl(" as "url(", but CSS_URL finds only the plain name.
+ */
 function proxyCssUrls(css: string) {
-  return css.replace(CSS_URL, (match, double?: string, single?: string, bare?: string) => {
-    const url = unescapeCss(double ?? single ?? bare ?? "");
-    const safe = emailImageUrl(url);
-    // A proxy URL has no double quote, backslash, or line break, so it needs no escape here.
-    return safe === url ? match : `url("${safe}")`;
-  });
+  return css
+    .replace(CSS_AT_RULE, (match, name: string) =>
+      name.includes("\\") || /^import$/i.test(name) ? "@blocked-rule" : match,
+    )
+    .replace(CSS_FUNCTION, (match, name: string) =>
+      name.includes("\\") || STRING_URL_FUNCTIONS.test(name) ? "blocked-function(" : match,
+    )
+    .replace(CSS_URL, (match, double?: string, single?: string, bare?: string) => {
+      const url = unescapeCss(double ?? single ?? bare ?? "");
+      const safe = emailImageUrl(url);
+      // A proxy URL has no double quote, backslash, or line break, so it needs no escape here.
+      return safe === url ? match : `url("${safe}")`;
+    });
 }
 
 /**

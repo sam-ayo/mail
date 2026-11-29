@@ -166,6 +166,32 @@ async function addedAttachment(
 
 export type MessageInput = z.infer<typeof messageInput>;
 
+/**
+ * Checks a url attachment with no download, and gives the name and type that
+ * the file will probably have. compose_message uses it: that tool needs only
+ * the read scope, so it must not send requests to a URL that an agent gives.
+ * An email can tell an agent to put mail content in such a URL.
+ */
+export function linkedFile(input: AttachmentInput) {
+  checkSource(input);
+  let url: URL | undefined;
+  try {
+    url = new URL(input.url ?? "");
+  } catch {
+    // The error below.
+  }
+  if (url?.protocol !== "https:") throw new Error(`${input.url} is not an https URL.`);
+  const last = url.pathname.split("/").pop() ?? "";
+  let fromPath = last;
+  try {
+    fromPath = decodeURIComponent(last).trim();
+  } catch {
+    // Keep the encoded name.
+  }
+  const filename = input.filename?.trim() || fromPath || "file";
+  return { filename, contentType: input.mime_type || mimeTypeOf(filename) };
+}
+
 function checkSource(input: AttachmentInput) {
   const sources = [
     input.content_base64 !== undefined,

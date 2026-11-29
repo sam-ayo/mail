@@ -2,8 +2,9 @@ name: Deploy
 
 # Builds the app image for the Oracle Cloud VM (ARM), and deploys it from main.
 # A pull request only builds the image, to check the Dockerfile.
-# The deploy needs the repository variable DEPLOY_HOST and the secrets
-# DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS. Without DEPLOY_HOST, it skips the deploy.
+# The deploy runs in the Production environment, so a reviewer must approve it.
+# It needs the variable DEPLOY_HOST and the secrets DEPLOY_SSH_KEY and
+# DEPLOY_KNOWN_HOSTS. Without DEPLOY_HOST, it skips the deploy.
 on:
   push:
     branches: [main]
@@ -59,13 +60,17 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_HOST != ''
     needs: build
     runs-on: ubuntu-24.04
+    # The environment holds the deploy secrets. Its protection rules (a required
+    # reviewer) stop a push to main from going to production with no approval.
+    environment:
+      name: Production
+      url: https://mail.samayo.me
     permissions:
       contents: read
       packages: read
     env:
       HOST: ubuntu@${{ vars.DEPLOY_HOST }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up SSH
         # The secrets go in through env, not into the script text.
         env:
@@ -76,36 +81,13 @@ jobs:
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519
-      - name: Copy the Compose file and the Caddyfile
-        run: scp deploy/compose.yaml deploy/Caddyfile "$HOST:/opt/mail/"
       - name: Start the new image, one app container at a time
-        # The job token pulls the image. It ends with the job, so no registry token stays on the VM.
-        # The script replaces app-a, waits until it is healthy, and then does the same for app-b.
-        # Caddy sends requests to the other container meanwhile, so the site does not stop.
-        # A failed pull still removes the registry login, because of the trap.
+        # The deploy key can run only /opt/mail/deploy.sh (deploy/deploy.sh). The script
+        # pulls the image of this commit with the job token, which ends with the job, and
+        # replaces app-a, then app-b. compose.yaml and the Caddyfile change only by hand,
+        # as deploy/README.md says.
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REGISTRY_USER: ${{ github.actor }}
           IMAGE_TAG: ${{ github.sha }}
-        run: |
-          printf '%s' "$REGISTRY_TOKEN" | ssh "$HOST" docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
-          ssh "$HOST" "set -e
-            trap 'docker logout ghcr.io > /dev/null' EXIT
-            cd /opt/mail
-            echo IMAGE_TAG=$IMAGE_TAG > .env
-            docker compose pull --quiet app-a app-b
-            docker logout ghcr.io
-            for service in app-a app-b; do
-              docker compose up -d --no-deps \$service
-              for i in \$(seq 1 60); do
-                status=\$(docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q \$service))
-                [ \"\$status\" = healthy ] && break
-                [ \$i = 60 ] && { echo \"\$service is \$status\"; docker compose logs --tail 50 \$service; exit 1; }
-                sleep 2
-              done
-              echo \"\$service: healthy\"
-            done
-            # Load a changed Caddyfile before Compose removes containers that Caddy can still use.
-            docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
-            docker compose up -d --remove-orphans
-            docker image prune -f > /dev/null"
+        run: printf '%s' "$REGISTRY_TOKEN" | ssh "$HOST" /opt/mail/deploy.sh "$IMAGE_TAG" "$REGISTRY_USER"

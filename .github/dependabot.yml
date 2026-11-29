@@ -1,0 +1,16 @@
+# Updates the pinned image digests and the pinned GitHub Actions. Each update
+# comes as a pull request, so a person reviews it before it goes live.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

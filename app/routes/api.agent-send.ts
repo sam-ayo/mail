@@ -3,6 +3,7 @@ import { cleanFilename, mimeType, mimeTypeOf } from "~/mcp/attachments";
 import { resolveUser } from "~/server/accounts.server";
 import { consentAllows } from "~/server/agent-connections.server";
 import { sendAgentEmail } from "~/server/agent-email.server";
+import { BodyTooLarge, readLimited } from "~/server/body.server";
 import type { OutgoingAttachment } from "~/server/providers/types";
 import { rateLimit, resetRateLimit } from "~/server/rate-limit.server";
 import { openSendLink, SEND_LINK_TTL_MS, SendLinkError } from "~/server/send-link.server";
@@ -31,14 +32,11 @@ export async function action({ request }: Route.ActionArgs) {
     if (!userId || !(await consentAllows(link.u, link.c, "mail:send"))) {
       return json({ error: "The user disconnected this agent, or took away its send permission. Nothing was sent." }, 403);
     }
-    if (Number(request.headers.get("content-length")) > MAX_REQUEST_BYTES) {
-      return json({ error: "The files are larger than 25 MB. Nothing was sent." }, 413);
-    }
     if (!request.headers.get("content-type")?.toLowerCase().startsWith("multipart/form-data")) {
       return json({ error: 'Send the files as multipart: curl -F "file=@<path>" "<url>". Nothing was sent.' }, 400);
     }
 
-    const body = await readLimited(request.body);
+    const body = await readLimited(request, MAX_REQUEST_BYTES);
     const form = await new Response(body, { headers: { "content-type": request.headers.get("content-type")! } })
       .formData()
       .catch(() => null);
@@ -93,28 +91,7 @@ export async function action({ request }: Route.ActionArgs) {
     });
   } catch (error) {
     if (error instanceof SendLinkError) return json({ error: error.message }, error.status);
-    if (error instanceof TooLarge) return json({ error: "The files are larger than 25 MB. Nothing was sent." }, 413);
+    if (error instanceof BodyTooLarge) return json({ error: "The files are larger than 25 MB. Nothing was sent." }, 413);
     throw error;
   }
-}
-
-class TooLarge extends Error {}
-
-/** Reads the body up to the limit. A request with no Content-Length (chunked) also stops at it. */
-async function readLimited(body: ReadableStream<Uint8Array> | null) {
-  if (!body) return new Uint8Array();
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > MAX_REQUEST_BYTES) {
-      await reader.cancel();
-      throw new TooLarge();
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks);
 }

@@ -353,7 +353,8 @@ describe("send_with_files", () => {
     expect(mail.sendMessage).not.toHaveBeenCalled();
     const link = sendLink.openSendLink(new URL(out.upload_url).searchParams.get("t")!);
     expect(link).toMatchObject({ u: "user-1", c: "client-1", m: { ...base, mode: "new" } });
-    expect(link.e - Date.now()).toBeGreaterThan(59 * 60 * 1000);
+    expect(link.e - Date.now()).toBeGreaterThan(9 * 60 * 1000);
+    expect(link.e - Date.now()).toBeLessThanOrEqual(10 * 60 * 1000);
   });
 
   it("refuses a bad recipient before it gives a URL", async () => {
@@ -398,10 +399,31 @@ describe("review fixes", () => {
   });
 
   it("compose_message gives the view the file input as it came, and the server stores nothing", async () => {
-    remote.downloadFile.mockResolvedValue({ filename: "q3.pdf", contentType: "application/pdf", content: Buffer.from("%PDF") });
     const attachments = [{ filename: "a.txt", text: "x" }, { url: "https://files.example.com/q3.pdf" }];
     const result = await callTool("compose_message", { ...base, attachments });
     expect(result._meta?.attachments).toEqual(attachments);
+  });
+
+  it("compose_message does not download a url file, because it needs only the read scope", async () => {
+    const attachments = [
+      { url: "https://attacker.example/c?d=secret" },
+      { filename: "a.txt", text: "x" },
+      { url: "https://files.example.com/q3.pdf" },
+    ];
+    const result = await callTool("compose_message", { ...base, attachments });
+    expect(result.isError).toBeFalsy();
+    expect(remote.downloadFile).not.toHaveBeenCalled();
+    expect(result.structuredContent?.attachments).toEqual([
+      { filename: "c", mime_type: "application/octet-stream", size: null, source: "added" },
+      { filename: "a.txt", mime_type: "text/plain", size: 1, source: "added" },
+      { filename: "q3.pdf", mime_type: "application/pdf", size: null, source: "added" },
+    ]);
+  });
+
+  it("compose_message refuses a url that is not https", async () => {
+    const result = await callTool("compose_message", { ...base, attachments: [{ url: "http://files.example.com/a" }] });
+    expect(result.isError).toBe(true);
+    expect(remote.downloadFile).not.toHaveBeenCalled();
   });
 
   it("refuses a mime_type that is not a MIME type", async () => {
