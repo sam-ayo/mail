@@ -1,5 +1,31 @@
 import { DEFAULT_PALETTE, PALETTES, RENAMED_PALETTES, THEME_COLORS, paletteFavicon } from "~/components/theme";
 
+// iOS can open a Home Screen app with a viewport that stops above the bottom
+// of the screen by about the status bar height. It can also do this again
+// after the app comes back from the background or after the keyboard closes.
+// The viewport grows to the full screen only when the page is taller than the
+// viewport. A minimum height of 100vh in app.css is not sufficient, because
+// 100vh can also have the short value. Thus this script sets the minimum
+// height from the screen height. A larger difference is the keyboard, and
+// then the page must stay short, so the script removes the minimum height.
+const screenHeightScript = `(() => {
+  try {
+    if (!matchMedia("(display-mode: standalone)").matches) return;
+    const fit = () => {
+      const landscape = matchMedia("(orientation: landscape)").matches;
+      const height = landscape
+        ? Math.min(screen.width, screen.height)
+        : Math.max(screen.width, screen.height);
+      const gap = height - innerHeight;
+      document.documentElement.style.minHeight = gap >= 0 && gap <= 80 ? height + "px" : "";
+    };
+    fit();
+    addEventListener("resize", fit);
+    addEventListener("pageshow", fit);
+    document.addEventListener("visibilitychange", fit);
+  } catch {}
+})();`;
+
 // Set the theme before the first paint, so the page does not flash.
 export const themeScript = `(() => {
   try {
@@ -43,4 +69,5 @@ export const themeScript = `(() => {
       document.head.appendChild(link);
     }
   } catch {}
-})();`;
+})();
+${screenHeightScript}`;
