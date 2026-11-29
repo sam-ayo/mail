@@ -7,7 +7,7 @@ import nodemailer from "nodemailer";
 import type { Address, MailboxFolder, Message, Thread, ThreadAction, ThreadSummary } from "~/lib/mail";
 import type { Account, ImapCredentials } from "../accounts.server";
 import { setAccountStatus } from "../accounts.server";
-import { buildMime, parseListUnsubscribe, snippetFromText } from "../util.server";
+import { buildMime, errorMessage, parseListUnsubscribe, snippetFromText } from "../util.server";
 import type { ListOptions, MailProvider, OutgoingMessage, ThreadPage } from "./types";
 import { ProviderAuthError, ProviderError } from "./types";
 
@@ -397,14 +397,19 @@ export function createImapProvider(account: Account): MailProvider {
         transport.close();
       }
 
+      // The message went. The steps after this point must not make the send fail,
+      // because a new try sends the message again.
       if (!AUTO_SAVES_SENT.test(credentials.smtp.host)) {
-        const sent = await folderPath("sent", true);
-        if (sent) {
-          const { client: imap } = await client();
-          await imap.append(sent, await buildMime(from, message, { keepBcc: true }), ["\\Seen"]);
+        try {
+          const sent = await folderPath("sent", true);
+          if (sent) {
+            const { client: imap } = await client();
+            await imap.append(sent, await buildMime(from, message, { keepBcc: true }), ["\\Seen"]);
+          }
+        } catch (error) {
+          console.error("The message went, but the Sent folder did not get a copy", account.id, errorMessage(error));
         }
       }
-      // The message is sent. A draft that stays must not make the send fail.
       if (options?.draftId) await deleteDraft(options.draftId).catch(() => {});
     },
 

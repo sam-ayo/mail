@@ -4,7 +4,7 @@ import type { Address, MailboxFolder, Thread, ThreadAction, ThreadSummary } from
 import type { Account } from "../accounts.server";
 import { query, queryOne } from "../db.server";
 import { getSentMessageId, sendWithResend } from "../resend.server";
-import { buildMime, snippetFromText } from "../util.server";
+import { buildMime, errorMessage, snippetFromText } from "../util.server";
 import { fromParsed, messageFromParsed } from "./imap.server";
 import type { ListOptions, MailProvider, OutgoingMessage, ThreadPage } from "./types";
 import { ProviderError } from "./types";
@@ -279,21 +279,26 @@ export function createHostedProvider(account: Account): MailProvider {
     async send(message: OutgoingMessage) {
       const from = { name: account.name || undefined, email: account.email };
       const { id, messageId } = await sendWithResend(from, message);
-      // Keep a copy in Sent. A reply or a forward stays in its thread.
-      const threadId = message.reply?.threadId;
-      const known =
-        threadId &&
-        (await queryOne("SELECT 1 FROM hosted_messages WHERE mailbox = $1 AND thread_id = $2", [mailbox, threadId]));
-      await storeMessage({
-        mailbox,
-        raw: await buildMime(from, message, { keepBcc: true, messageId }),
-        folder: "sent",
-        outgoing: true,
-        unread: false,
-        sourceId: `sent:${id}`,
-        threadId: known ? threadId : undefined,
-        pendingMessageId: !messageId,
-      });
+      // The message went. The copy in Sent must not make the send fail, because a new try sends the message again.
+      try {
+        // A reply or a forward stays in its thread.
+        const threadId = message.reply?.threadId;
+        const known =
+          threadId &&
+          (await queryOne("SELECT 1 FROM hosted_messages WHERE mailbox = $1 AND thread_id = $2", [mailbox, threadId]));
+        await storeMessage({
+          mailbox,
+          raw: await buildMime(from, message, { keepBcc: true, messageId }),
+          folder: "sent",
+          outgoing: true,
+          unread: false,
+          sourceId: `sent:${id}`,
+          threadId: known ? threadId : undefined,
+          pendingMessageId: !messageId,
+        });
+      } catch (error) {
+        console.error("The message went, but the Sent folder did not get a copy", account.id, id, errorMessage(error));
+      }
     },
 
     async getAttachment(messageId: string, attachmentId: string) {

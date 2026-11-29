@@ -11,6 +11,7 @@ import {
 import { listAccounts, toSummary } from "./accounts.server";
 import { forwardedAttachments, getAttachment, loadThread, requireAccount, sendMessage } from "./mail.server";
 import type { OutgoingAttachment } from "./providers/types";
+import { SendUnknownError, sendRefused } from "./providers/types";
 import { downloadFile } from "./remote-file.server";
 
 /**
@@ -220,15 +221,21 @@ export async function sendAgentEmail(userId: string, input: MessageInput, localF
   );
   if (to.length + cc.length + bcc.length === 0) throw new Error("Add at least one recipient.");
   const attachments = [...original, ...added, ...localFiles];
-  await sendMessage(userId, account.id, {
-    to,
-    cc,
-    bcc,
-    subject,
-    ...buildOutgoing({ ...draft, body: input.body }),
-    attachments,
-    reply: draft.reply,
-  });
+  try {
+    await sendMessage(userId, account.id, {
+      to,
+      cc,
+      bcc,
+      subject,
+      ...buildOutgoing({ ...draft, body: input.body }),
+      attachments,
+      reply: draft.reply,
+    });
+  } catch (error) {
+    // Only an error that the mail server gave to refuse the message tells that nothing went.
+    if (sendRefused(error)) throw error;
+    throw new SendUnknownError(error);
+  }
   const recipients = [...to, ...cc, ...bcc].map(formatAddress).join(", ");
   const files = attachments.length ? ` with ${attachments.length} attachment${attachments.length > 1 ? "s" : ""}` : "";
   return `Sent "${subject}" from ${account.email} to ${recipients}${files}.`;

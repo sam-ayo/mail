@@ -107,3 +107,23 @@ export class ProviderError extends Error {
     this.name = "ProviderError";
   }
 }
+
+/**
+ * True when the mail server refused the message, so the message did not go.
+ * Other errors, for example a connection that closed before the answer, do
+ * not tell if the message went.
+ */
+export function sendRefused(error: unknown) {
+  if (error instanceof ProviderAuthError) return true;
+  if (error instanceof ProviderError) return error.status !== undefined && error.status >= 400 && error.status < 500;
+  // An SMTP server that answers with an error code did not take the message.
+  return typeof (error as { responseCode?: unknown })?.responseCode === "number";
+}
+
+/** The send failed, and the message can be on its way. A new try can send it two times. */
+export class SendUnknownError extends Error {
+  constructor(public cause: unknown) {
+    super(`The email may have gone: ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = "SendUnknownError";
+  }
+}

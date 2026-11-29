@@ -4,6 +4,7 @@ import { resolveUser } from "~/server/accounts.server";
 import { consentAllows } from "~/server/agent-connections.server";
 import { sendAgentEmail } from "~/server/agent-email.server";
 import type { OutgoingAttachment } from "~/server/providers/types";
+import { SendUnknownError } from "~/server/providers/types";
 import { rateLimit, resetRateLimit } from "~/server/rate-limit.server";
 import { openSendLink, SEND_LINK_TTL_MS, SendLinkError } from "~/server/send-link.server";
 import { errorMessage } from "~/server/util.server";
@@ -78,6 +79,17 @@ export async function action({ request }: Route.ActionArgs) {
     try {
       sent = await sendAgentEmail(userId, link.m, files);
     } catch (error) {
+      // The email can be on its way. The URL stays used, so the same command cannot send it two times.
+      if (error instanceof SendUnknownError) {
+        return json(
+          {
+            error:
+              `${errorMessage(error)} Look in the Sent folder before you send it again. ` +
+              "This upload URL does not send again.",
+          },
+          502,
+        );
+      }
       // Nothing went, so the agent can run the same command again.
       await resetRateLimit(once).catch(() => {});
       return json({ error: `The email did not send: ${errorMessage(error)} Nothing was sent.` }, 502);
