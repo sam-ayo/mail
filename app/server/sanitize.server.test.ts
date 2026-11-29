@@ -63,9 +63,25 @@ describe("CSS image URLs", () => {
     expect(html).toContain("/api/image?url=https%3A%2F%2Fcdn.example%2Fa.png");
   });
 
-  it("checks a long CSS name in linear time", () => {
+  it("proxies a URL after an apostrophe in a comment", () => {
+    const html = clean(`<style>/* don't */ .a{background:url(https://cdn.example/a.png)} /* it's */</style>`);
+    expect(html).toContain("/api/image?url=https%3A%2F%2Fcdn.example%2Fa.png");
+  });
+
+  it("removes image-set() after a string with no end on an earlier line", () => {
+    const html = clean(`<style>.a{content:"open\n} .b{background:image-set("/api/counts" 1x)}</style>`);
+    expect(html).not.toMatch(/image-set\(/i);
+  });
+
+  it.each([
+    ["a long name", "a\\61".repeat(50_000)],
+    ["a long name of escapes with spaces", "\\61 ".repeat(50_000)],
+    ["many strings with no end", '"\n'.repeat(50_000)],
+    ["many comments with no end", "/*".repeat(50_000)],
+    ["many url( with no end", 'url("'.repeat(50_000)],
+  ])("checks %s in linear time", (_name, css) => {
     const start = performance.now();
-    clean(`<style>.a{x:${"a\\61".repeat(50_000)}}</style>`);
+    clean(`<style>.a{x:${css}}</style>`);
     expect(performance.now() - start).toBeLessThan(2000);
   });
 });

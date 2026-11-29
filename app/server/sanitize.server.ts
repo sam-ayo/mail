@@ -80,16 +80,21 @@ function unescapeCss(value: string) {
 // A CSS name, which can have escapes, as in "\69mage-set". Each character can
 // match only one branch, so a long name in an email cannot make the match slow.
 const CSS_NAME = String.raw`(?:[\w-]|\\(?:[0-9a-f]{1,6}(?![0-9a-f])\s?|[^0-9a-f\n]))+`;
-// A quoted CSS string. Its text is not CSS, so the scan skips it.
-const CSS_STRING = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'`;
+// A quoted CSS string. Its text is not CSS, so the scan skips it. A browser
+// ends a string with no closing quote at the line break, and so does this.
+const CSS_STRING = String.raw`"(?:[^"\\\n]|\\[\s\S])*(?:"|(?=\n)|$)|'(?:[^'\\\n]|\\[\s\S])*(?:'|(?=\n)|$)`;
+// A CSS comment. A comment with no end goes to the end of the CSS, as in a browser.
+const CSS_COMMENT = String.raw`/\*[\s\S]*?(?:\*/|$)`;
 /**
- * One scan from left to right: a url() (groups 1 to 3), a string (4), an
- * at-rule name (5), or a function name (6). A url() or a string is one
- * token, so a name in a URL, as in "https://cdn.example/image-set(1).png",
- * does not count. A function name starts only at the start of a name.
+ * One scan from left to right: a url() (groups 1 to 3), a comment or a
+ * string (4), an at-rule name (5), or a name, with the "(" of a function
+ * (6 and 7). A url(), a comment, or a string is one token, so a name or an
+ * apostrophe in it does not count. Each branch always matches to the end of
+ * its token, so the scan does not read the same text again, and a long
+ * name or string in an email cannot make it slow.
  */
 const CSS_TOKEN = new RegExp(
-  `${CSS_URL.source}|(${CSS_STRING})|@(${CSS_NAME})|(?<![\\w\\\\-])(${CSS_NAME})\\(`,
+  `${CSS_URL.source}|(${CSS_COMMENT}|${CSS_STRING})|@(${CSS_NAME})|(${CSS_NAME})(\\()?`,
   "gi",
 );
 // Functions that load an image from a URL in a string, with no url(), or
@@ -111,13 +116,17 @@ function proxyCssUrls(css: string) {
       double: string | undefined,
       single: string | undefined,
       bare: string | undefined,
-      string: string | undefined,
+      skipped: string | undefined,
       atRule: string | undefined,
-      fn: string | undefined,
+      name: string | undefined,
+      call: string | undefined,
     ) => {
-      if (string !== undefined) return match;
+      if (skipped !== undefined) return match;
       if (atRule !== undefined) return atRule.includes("\\") || /^import$/i.test(atRule) ? "@blocked-rule" : match;
-      if (fn !== undefined) return fn.includes("\\") || STRING_URL_FUNCTIONS.test(fn) ? "blocked-function(" : match;
+      if (name !== undefined) {
+        const blocked = call && (name.includes("\\") || STRING_URL_FUNCTIONS.test(name));
+        return blocked ? "blocked-function(" : match;
+      }
       const url = unescapeCss(double ?? single ?? bare ?? "");
       const safe = emailImageUrl(url);
       // A proxy URL has no double quote, backslash, or line break, so it needs no escape here.
