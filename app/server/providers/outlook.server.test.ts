@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("../oauth/tokens.server", () => ({
   createTokenSource: () => ({ get: async () => "token", refresh: async () => {} }),
 }));
-vi.mock("../accounts.server", () => ({ setAccountStatus: vi.fn() }));
+vi.mock("../accounts.server", () => ({ setAccountStatus: vi.fn(), accountWorks: vi.fn() }));
 
 const { createOutlookProvider } = await import("./outlook.server");
 

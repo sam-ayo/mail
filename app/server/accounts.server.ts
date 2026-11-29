@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AccountStatus, AccountSummary, ProviderKind } from "~/lib/mail";
 import { ACCOUNT_COLORS } from "~/lib/mail";
 import { decrypt, encrypt } from "./crypto.server";
-import { query, queryOne } from "./db.server";
+import { query, queryOne, transaction } from "./db.server";
 import { composioDisconnect, isComposioCredentials, type ComposioCredentials } from "./oauth/composio.server";
 
 export interface OAuthCredentials {
@@ -323,6 +323,53 @@ export async function updateCredentials(accountId: string, credentials: Credenti
 
 export async function setAccountStatus(accountId: string, status: AccountStatus) {
   await query("UPDATE accounts SET status = $1 WHERE id = $2", [status, accountId]);
+}
+
+/**
+ * Records that the mail server accepted the credentials of the account. An
+ * account that shows "sign in again" after one failure, for example a short
+ * outage, then works again with no new sign-in.
+ */
+export async function accountWorks(account: Account) {
+  if (account.status !== "reauth_required") return;
+  account.status = "active";
+  // The request worked, so an error here must not make it fail.
+  await query("UPDATE accounts SET status = 'active' WHERE id = $1 AND status = 'reauth_required'", [account.id]).catch(
+    (error: unknown) => console.error("Cannot set the account status", account.id, error),
+  );
+}
+
+/**
+ * Writes the result of a token refresh. `next` is undefined when the provider
+ * refused the refresh token. The refresh used `usedRefreshToken`. During the
+ * refresh, a new sign-in or a refresh on another server can change the stored
+ * credentials. Then the stored credentials stay, the status does not change,
+ * and the function returns the stored credentials.
+ * Returns undefined when the account must sign in again.
+ */
+export async function saveRefresh(
+  accountId: string,
+  usedRefreshToken: string,
+  next: OAuthCredentials | undefined,
+): Promise<OAuthCredentials | undefined> {
+  return transaction(async (client) => {
+    const { rows } = await client.query<{ credentials: string }>(
+      "SELECT credentials FROM accounts WHERE id = $1 FOR UPDATE",
+      [accountId],
+    );
+    if (!rows[0]) return next;
+    const stored = JSON.parse(decrypt(rows[0].credentials)) as OAuthCredentials;
+    if (stored.refreshToken !== usedRefreshToken) return stored;
+    if (next) {
+      await client.query("UPDATE accounts SET credentials = $1, status = 'active' WHERE id = $2", [
+        encrypt(JSON.stringify(next)),
+        accountId,
+      ]);
+    } else {
+      await client.query("UPDATE accounts SET status = 'reauth_required' WHERE id = $1", [accountId]);
+    }
+    return next;
+  });
 }
 
 export async function updateAccountProfile(

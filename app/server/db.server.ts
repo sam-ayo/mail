@@ -1,4 +1,4 @@
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { env } from "./env.server";
 import { supabaseRootCa } from "./supabase-ca.server";
 
@@ -25,4 +25,20 @@ export async function query<T>(text: string, params: unknown[] = []): Promise<T[
 export async function queryOne<T>(text: string, params: unknown[] = []) {
   const [row] = await query<T>(text, params);
   return row as T | undefined;
+}
+
+/** Runs the function in one transaction on one connection. An error rolls back all of its changes. */
+export async function transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }

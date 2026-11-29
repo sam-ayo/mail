@@ -1,5 +1,5 @@
 import type { Account, OAuthCredentials } from "../accounts.server";
-import { setAccountStatus, updateCredentials } from "../accounts.server";
+import { saveRefresh } from "../accounts.server";
 import { ProviderAuthError } from "../providers/types";
 import { googleRefresh } from "./google.server";
 import { microsoftRefresh } from "./microsoft.server";
@@ -17,16 +17,21 @@ export function createTokenSource(account: Account) {
     let pending = inFlight.get(account.id);
     if (!pending) {
       const refresher = account.provider === "google" ? googleRefresh : microsoftRefresh;
+      const used = credentials.refreshToken;
+      // saveRefresh keeps credentials that changed during the refresh, for example after a new sign-in.
       pending = refresher(credentials)
-        .then(async (next) => {
-          await updateCredentials(account.id, next);
+        .then(
+          (next) => saveRefresh(account.id, used, next),
+          async (error) => {
+            if (!(error instanceof ProviderAuthError)) throw error;
+            const stored = await saveRefresh(account.id, used, undefined);
+            if (!stored) throw error;
+            return stored;
+          },
+        )
+        .then((next) => {
+          if (!next) throw new ProviderAuthError();
           return next;
-        })
-        .catch(async (error) => {
-          if (error instanceof ProviderAuthError) {
-            await setAccountStatus(account.id, "reauth_required");
-          }
-          throw error;
         })
         .finally(() => inFlight.delete(account.id));
       inFlight.set(account.id, pending);

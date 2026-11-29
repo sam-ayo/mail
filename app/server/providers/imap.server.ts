@@ -6,7 +6,7 @@ import type { AddressObject, ParsedMail } from "mailparser";
 import nodemailer from "nodemailer";
 import type { Address, MailboxFolder, Message, Thread, ThreadAction, ThreadSummary } from "~/lib/mail";
 import type { Account, ImapCredentials } from "../accounts.server";
-import { setAccountStatus } from "../accounts.server";
+import { accountWorks, setAccountStatus } from "../accounts.server";
 import { buildMime, errorMessage, parseListUnsubscribe, snippetFromText } from "../util.server";
 import type { ListOptions, MailProvider, OutgoingMessage, ThreadPage } from "./types";
 import { ProviderAuthError, ProviderError } from "./types";
@@ -72,14 +72,17 @@ function connection(account: Account): PooledConnection {
   const client = createClient(account.credentials as ImapCredentials);
   const entry: PooledConnection = {
     client,
-    ready: client.connect().catch(async (error) => {
-      pool.delete(account.id);
-      if (isAuthFailure(error)) {
-        await setAccountStatus(account.id, "reauth_required");
-        throw new ProviderAuthError("The mail server rejected the password");
-      }
-      throw new ProviderError(`Could not connect to ${account.email}: ${error.message}`);
-    }),
+    ready: client.connect().then(
+      () => accountWorks(account),
+      async (error) => {
+        pool.delete(account.id);
+        if (isAuthFailure(error)) {
+          await setAccountStatus(account.id, "reauth_required");
+          throw new ProviderAuthError("The mail server rejected the password");
+        }
+        throw new ProviderError(`Could not connect to ${account.email}: ${error.message}`);
+      },
+    ),
   };
   client.on("error", () => pool.delete(account.id));
   client.on("close", () => pool.delete(account.id));
@@ -396,6 +399,7 @@ export function createImapProvider(account: Account): MailProvider {
       } finally {
         transport.close();
       }
+      await accountWorks(account);
 
       // The message went. The steps after this point must not make the send fail,
       // because a new try sends the message again.

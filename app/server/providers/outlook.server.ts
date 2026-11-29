@@ -8,7 +8,7 @@ import type {
   ThreadSummary,
 } from "~/lib/mail";
 import type { Account } from "../accounts.server";
-import { setAccountStatus } from "../accounts.server";
+import { accountWorks, setAccountStatus } from "../accounts.server";
 import { createTokenSource } from "../oauth/tokens.server";
 import { mapLimit, parseListUnsubscribe } from "../util.server";
 import type { ListOptions, MailProvider, OutgoingMessage, ThreadPage } from "./types";
@@ -149,6 +149,7 @@ export function createOutlookProvider(account: Account): MailProvider {
         response.status,
       );
     }
+    await accountWorks(account);
     if (response.status === 202 || response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }

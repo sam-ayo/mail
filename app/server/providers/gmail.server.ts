@@ -9,7 +9,7 @@ import type {
   ThreadSummary,
 } from "~/lib/mail";
 import type { Account } from "../accounts.server";
-import { setAccountStatus } from "../accounts.server";
+import { accountWorks, setAccountStatus } from "../accounts.server";
 import { composioProxy, isComposioCredentials } from "../oauth/composio.server";
 import { createTokenSource } from "../oauth/tokens.server";
 import { loadSummaries, saveSummaries } from "../summary-cache.server";
@@ -216,6 +216,7 @@ export function createGmailProvider(account: Account, pace?: GmailPace): MailPro
       };
       throw new ProviderError(body.error?.message ?? `Gmail error ${response.status}`, response.status);
     }
+    await accountWorks(account);
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
