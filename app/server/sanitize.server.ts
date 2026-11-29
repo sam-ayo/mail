@@ -81,8 +81,9 @@ function unescapeCss(value: string) {
 // match only one branch, so a long name in an email cannot make the match slow.
 const CSS_NAME = String.raw`(?:[\w-]|\\(?:[0-9a-f]{1,6}(?![0-9a-f])\s?|[^0-9a-f\n]))+`;
 // A quoted CSS string. Its text is not CSS, so the scan skips it. A browser
-// ends a string with no closing quote at the line break, and so does this.
-const CSS_STRING = String.raw`"(?:[^"\\\n]|\\[\s\S])*(?:"|(?=\n)|$)|'(?:[^'\\\n]|\\[\s\S])*(?:'|(?=\n)|$)`;
+// ends a string with no closing quote at a line break (LF, CR, or form
+// feed), and so does this.
+const CSS_STRING = String.raw`"(?:[^"\\\n\r\f]|\\[\s\S])*(?:"|(?=[\n\r\f])|$)|'(?:[^'\\\n\r\f]|\\[\s\S])*(?:'|(?=[\n\r\f])|$)`;
 // A CSS comment. A comment with no end goes to the end of the CSS, as in a browser.
 const CSS_COMMENT = String.raw`/\*[\s\S]*?(?:\*/|$)`;
 /**

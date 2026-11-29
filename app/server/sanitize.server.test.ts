@@ -68,9 +68,16 @@ describe("CSS image URLs", () => {
     expect(html).toContain("/api/image?url=https%3A%2F%2Fcdn.example%2Fa.png");
   });
 
-  it("removes image-set() after a string with no end on an earlier line", () => {
-    const html = clean(`<style>.a{content:"open\n} .b{background:image-set("/api/counts" 1x)}</style>`);
+  it.each([
+    ["a line feed", "\n"],
+    ["a carriage return", "\r"],
+    ["a form feed", "\f"],
+  ])("ends a string with no closing quote at %s", (_name, end) => {
+    const html = clean(
+      `<style>.a{content:"open${end}} .b{background:image-set("/api/counts" 1x)} .c{background:url(https://cdn.example/c.png)}</style>`,
+    );
     expect(html).not.toMatch(/image-set\(/i);
+    expect(html).toContain("/api/image?url=https%3A%2F%2Fcdn.example%2Fc.png");
   });
 
   it.each([
