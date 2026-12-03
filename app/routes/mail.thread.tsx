@@ -27,7 +27,7 @@ import { data, isRouteErrorResponse, useOutletContext, useParams, useRevalidator
 import { toast } from "sonner";
 import { AttachmentViewer, canPreview, type ViewedAttachment } from "~/components/attachment-viewer";
 import { canShareFiles } from "~/lib/attachment-actions";
-import { Composer, formatSize } from "~/components/composer";
+import { COMPOSE_SHEET, Composer, formatSize } from "~/components/composer";
 import { useConfirm } from "~/components/confirm-dialog";
 import { EmailFrame } from "~/components/email-frame";
 import { setListCollapsed } from "~/components/list-panel";
@@ -295,7 +295,17 @@ export default function ThreadView({ loaderData }: Route.ComponentProps) {
     // A draft is not a message that a person can answer.
     const target = message ?? data.messages.filter((m) => !m.draftId).at(-1) ?? data.messages[data.messages.length - 1];
     if (!target) return;
-    saveDraft(draftFor(mode, target, owner));
+    showDraft(draftFor(mode, target, owner));
+  }
+
+  // On a phone, an inline reply stays behind the keyboard. Thus the reply opens
+  // in the compose sheet, as in iOS Mail. The sheet stays above the keyboard.
+  function showDraft(next: ComposeDraft) {
+    if (window.matchMedia(COMPOSE_SHEET).matches) {
+      openCompose(next);
+      return;
+    }
+    saveDraft(next);
     showComposer();
   }
 
@@ -329,8 +339,7 @@ export default function ThreadView({ loaderData }: Route.ComponentProps) {
       openCompose(next);
       list.closeThread();
     } else {
-      saveDraft(next);
-      showComposer();
+      showDraft(next);
     }
   }
 

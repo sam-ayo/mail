@@ -215,7 +215,7 @@ export function Composer({
       className={cx("relative flex flex-col", fill && "min-h-full", dragging && "ring-2 ring-accent-500 ring-inset")}
     >
       <div className="divide-y divide-zinc-100 px-4 text-sm dark:divide-zinc-800">
-        {variant === "window" && activeAccounts.length > 1 && (
+        {variant === "window" && !draft.reply && activeAccounts.length > 1 && (
           <Row label="From">
             <select
               value={draft.accountId}
@@ -483,14 +483,17 @@ function readSize(): WindowSize {
   }
 }
 
-/** The floating window for a new message or a forward. */
+/** On a phone, the compose window is a sheet over the full screen. */
+export const COMPOSE_SHEET = "(max-width: 39.99rem)";
+
+/** The floating window for a new message, and on a phone also for a reply or a forward. */
 export function ComposeWindow() {
   const { compose, updateCompose, closeCompose, discardCompose, account } = useMail();
   const [minimizedState, setMinimized] = useState(false);
   const [expandedState, setExpandedState] = useState(false);
   // On a phone the window is a sheet over the full screen, as in iOS Mail. It
   // does not move, change size, or minimize.
-  const sheet = useMediaQuery("(max-width: 39.99rem)");
+  const sheet = useMediaQuery(COMPOSE_SHEET);
   const minimized = minimizedState && !sheet;
   const expanded = expandedState || sheet;
 
