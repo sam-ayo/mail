@@ -1,6 +1,16 @@
+# TLS 1.3 only. On TLS 1.3, Caddy uses the hybrid post-quantum key exchange
+# X25519MLKEM768 first (it is in the default curves). TLS 1.2 has no hybrid
+# key exchange, so Caddy does not accept TLS 1.2 connections.
+(tls13) {
+	tls {
+		protocols tls1.3
+	}
+}
+
 # HTTPS for the app. Caddy gets the certificates from Let's Encrypt and
 # redirects HTTP to HTTPS. The headers are the same as in vercel.json.
 mail.samayo.me, mail.demo.samayo.me {
+	import tls13
 	encode zstd gzip
 
 	header {
@@ -27,6 +37,7 @@ mail.samayo.me, mail.demo.samayo.me {
 # The personal site (repository sam-ayo/me). It runs from /opt/me and is on
 # the network of this Compose project with the name "me".
 www.samayo.me {
+	import tls13
 	encode zstd gzip
 
 	header {
@@ -40,5 +51,6 @@ www.samayo.me {
 }
 
 samayo.me {
+	import tls13
 	redir https://www.samayo.me{uri} permanent
 }
