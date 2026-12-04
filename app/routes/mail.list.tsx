@@ -56,6 +56,7 @@ import { ResizeHandle } from "~/components/resize-handle";
 import { reconnectUrl } from "~/components/sidebar";
 import { AccountIcon, Avatar, Hint, IconButton, cx } from "~/components/ui";
 import type { AccountSummary, Folder, InboxSortStatus, ThreadAction, ThreadCategory, ThreadSummary } from "~/lib/mail";
+import { carryFirstPage, type ExtraPages } from "~/lib/list-pages";
 import {
   displayName,
   FOLDER_LABELS,
@@ -299,6 +300,10 @@ function ListSkeleton({ folder }: { folder: Folder }) {
   );
 }
 
+/** The extra pages of a folder that is not sorted into tabs. */
+const ALL_TAB = "all";
+const NO_THREADS: ThreadSummary[] = [];
+
 function ThreadList({
   loaderData: routeData,
   params,
@@ -356,26 +361,43 @@ function ThreadList({
   const [tab, setTab] = useState<ThreadCategory>("important");
 
   // Extra pages from infinite scroll. In a sorted folder, each extra page has
-  // only the mail of the open tab. A new first page or another tab resets them.
-  const [extra, setExtra] = useState<ThreadSummary[]>([]);
-  const [cursor, setCursor] = useState(loaderData.nextCursor);
+  // only the mail of one tab, so each tab keeps its own pages and cursor. The
+  // list reloads each 90 seconds. If a reload removed the extra pages, the mail
+  // that you scrolled to would go out of both tabs. Another list resets them.
+  const [pages, setPages] = useState<ExtraPages>(() => ({ list: shownKey, carried: [], byTab: {} }));
+  const listPages = pages.list === shownKey ? pages : null;
+  const tabPage = listPages?.byTab[sorted ? tab : ALL_TAB];
+  const extra = tabPage?.threads ?? NO_THREADS;
+  const carried = listPages?.carried ?? NO_THREADS;
+  const cursor = tabPage ? tabPage.cursor : loaderData.nextCursor;
+  const shownFirstPage = useRef(loaderData);
   useEffect(() => {
-    setExtra([]);
-    setCursor(loaderData.nextCursor);
-  }, [loaderData, tab]);
+    const previous = shownFirstPage.current;
+    shownFirstPage.current = loaderData;
+    if (previous === loaderData) return;
+    setPages((current) => carryFirstPage(current, shownKey, previous, loaderData));
+  }, [loaderData, shownKey]);
+  const moreFor = useRef<{ list: string; tab: string } | null>(null);
   useEffect(() => {
     const more = moreFetcher.data;
-    if (!more || (more.category && more.category !== tab)) return;
-    setExtra((current) => [...current, ...more.threads]);
-    setCursor(more.nextCursor);
-    // A change of tab must not add the page again.
+    const request = moreFor.current;
+    // A page for another list or another tab does not go in the open list.
+    if (!more || !request || request.list !== shownKey || (more.category && more.category !== request.tab)) return;
+    moreFor.current = null;
+    setPages((current) => {
+      const base = current.list === request.list ? current : { list: request.list, carried: [], byTab: {} };
+      const before = base.byTab[request.tab]?.threads ?? [];
+      const page = { threads: [...before, ...more.threads], cursor: more.nextCursor };
+      return { ...base, byTab: { ...base.byTab, [request.tab]: page } };
+    });
+    // Only new data adds a page. The list key is for the check only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moreFetcher.data]);
   const [moved, setMoved] = useState<Record<string, ThreadCategory>>({});
 
   const allThreads = useMemo(() => {
     const seen = new Set<string>();
-    const unique = [...loaderData.threads, ...extra].filter((thread) => {
+    const unique = [...loaderData.threads, ...carried, ...extra].filter((thread) => {
       const key = threadKey(thread.accountId, thread.id);
       if (seen.has(key)) return false;
       seen.add(key);
@@ -385,7 +407,7 @@ function ThreadList({
     return (scope === "all" ? mergeDuplicates(unique) : unique)
       .map((thread) => applyPatch(thread, patches[threadKey(thread.accountId, thread.id)], loadedAt))
       .filter((thread) => !thread.removed);
-  }, [loaderData.threads, extra, patches, loadedAt, scope]);
+  }, [loaderData.threads, carried, extra, patches, loadedAt, scope]);
 
   const openKey =
     childParams.accountId && childParams.threadId
@@ -513,6 +535,7 @@ function ThreadList({
     const params = new URLSearchParams({ cursor });
     if (loaderData.query) params.set("q", loaderData.query);
     if (sorted) params.set(TAB_PARAM, tab);
+    moreFor.current = { list: shownKey, tab: sorted ? tab : ALL_TAB };
     moreFetcher.load(`${base}?${params}`);
   }
 
