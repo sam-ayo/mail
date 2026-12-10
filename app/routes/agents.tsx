@@ -1,8 +1,10 @@
 import { LegalPage } from "~/components/legal";
+import { agentTools, SCOPE_LABELS } from "~/lib/agents";
+import { feedbackConfigured } from "~/server/feedback.server";
 import type { Route } from "./+types/agents";
 
 // The public documentation of the MCP server. The Claude and ChatGPT directory
-// listings link to this page. Keep the tool list the same as app/mcp/server.ts.
+// listings link to this page. The tool list is in app/lib/agents.ts.
 
 const SUPPORT_EMAIL = "mail@samayo.me";
 
@@ -14,45 +16,11 @@ export const meta: Route.MetaFunction = () => [
   },
 ];
 
-const TOOLS: [name: string, permission: string, description: string][] = [
-  ["list_accounts", "Read", "Lists the accounts of the workspace, with the unread count of each inbox."],
-  [
-    "search_threads",
-    "Read",
-    "Lists or searches the conversations of a folder, in one account or in all accounts, also by category.",
-  ],
-  ["get_thread", "Read", "Reads all messages of a conversation as text, with the list of attachments."],
-  ["get_threads", "Read", "Reads up to 20 conversations in one call, with shorter message bodies."],
-  ["get_attachment", "Read", "Gets one attachment of a message, up to 10 MB."],
-  ["find_contacts", "Read", "Finds the email address of a person from the people in your mail."],
-  [
-    "compose_message",
-    "Read",
-    "Writes an email and shows it in the chat, where you edit it and press Send. It sends nothing itself.",
-  ],
-  ["modify_threads", "Organize", "Archives, deletes, stars, or marks conversations as read or spam."],
-  ["set_category", "Organize", "Moves conversations to Important or Promotions."],
-  ["save_draft", "Organize", "Saves an email as a draft in the Drafts folder of a Gmail, Outlook, or IMAP account."],
-  ["delete_draft", "Organize", "Deletes one draft. It cannot delete other mail."],
-  [
-    "send_message",
-    "Send",
-    "Sends a new email, a reply, a reply to all, or a forward, with files from the chat, the web, or other email.",
-  ],
-  [
-    "send_with_files",
-    "Send",
-    "Sends an email with files from the agent's computer. The server sends them and does not keep them.",
-  ],
-  ["unsubscribe", "Send", "Unsubscribes from the mailing list of a conversation."],
-  [
-    "send_feedback",
-    "Read",
-    "Reports a problem with the tools privately to the developers, without personal data.",
-  ],
-];
+export function loader() {
+  return { feedback: feedbackConfigured() };
+}
 
-export default function Agents() {
+export default function Agents({ loaderData }: Route.ComponentProps) {
   return (
     <LegalPage title="Use mail by samayo with AI agents">
       <p>
@@ -109,9 +77,9 @@ export default function Agents() {
 
       <h2>Tools</h2>
       <ul>
-        {TOOLS.map(([name, permission, description]) => (
-          <li key={name}>
-            <code>{name}</code> ({permission}): {description}
+        {agentTools(loaderData.feedback).map((tool) => (
+          <li key={tool.name}>
+            <code>{tool.name}</code> ({SCOPE_LABELS[tool.scope]}): {tool.description}
           </li>
         ))}
       </ul>

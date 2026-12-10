@@ -22,7 +22,7 @@ import {
   updateAccountProfile,
 } from "~/server/accounts.server";
 import { getSession, sessionStorage } from "~/server/session.server";
-import type { MailScope } from "~/lib/agents";
+import { agentTools, changesMail, SCOPE_LABELS, type AgentTool } from "~/lib/agents";
 import {
   disconnectAgent,
   disconnectAllAgents,
@@ -31,6 +31,7 @@ import {
   type AgentConnection,
 } from "~/server/agent-connections.server";
 import { userContext } from "~/server/context";
+import { feedbackConfigured } from "~/server/feedback.server";
 import { closeImapConnection } from "~/server/providers/imap.server";
 import { resetDemoAccount } from "~/server/providers/demo.server";
 import {
@@ -59,6 +60,8 @@ export async function loader({ context }: Route.LoaderArgs) {
     customColors,
     agents,
     mcpUrl: MCP_RESOURCE,
+    // The server registers send_feedback only when feedback is configured.
+    agentTools: agentTools(feedbackConfigured()),
     aiSorting: aiSortingConfigured ? aiSorting : null,
     importantSenders,
   };
@@ -171,7 +174,7 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
 
         <Notifications />
 
-        <AiAgents agents={loaderData.agents} mcpUrl={loaderData.mcpUrl} />
+        <AiAgents agents={loaderData.agents} mcpUrl={loaderData.mcpUrl} tools={loaderData.agentTools} />
 
         {loaderData.aiSorting !== null && (
           <AiSorting on={loaderData.aiSorting} importantSenders={loaderData.importantSenders} />
@@ -705,9 +708,7 @@ function Notifications() {
   );
 }
 
-const SCOPE_LABELS: Record<MailScope, string> = { "mail:read": "Read", "mail:write": "Organize", "mail:send": "Send" };
-
-function AiAgents({ agents, mcpUrl }: { agents: AgentConnection[]; mcpUrl: string }) {
+function AiAgents({ agents, mcpUrl, tools }: { agents: AgentConnection[]; mcpUrl: string; tools: AgentTool[] }) {
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
@@ -739,7 +740,44 @@ function AiAgents({ agents, mcpUrl }: { agents: AgentConnection[]; mcpUrl: strin
           ))}
         </ul>
       )}
+      <h3 className="mt-6 text-sm font-medium">Tools</h3>
+      <p className="mb-3 text-sm text-zinc-500">
+        An agent that you connect can use these tools. The tools with a warning sign change or send your mail.{" "}
+        <Link to="/agents" className="text-accent-600 underline">
+          Learn more
+        </Link>
+      </p>
+      <ul className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+        {tools.map((tool) => (
+          <ToolRow key={tool.name} tool={tool} />
+        ))}
+      </ul>
     </section>
+  );
+}
+
+function ToolRow({ tool }: { tool: AgentTool }) {
+  const risk = changesMail(tool);
+  return (
+    <li className="px-4 py-3">
+      {/* The name wraps before the permission does, so the row fits a phone. */}
+      <div className="flex items-start justify-between gap-3">
+        <code className="min-w-0 font-mono text-xs font-medium break-all">{tool.name}</code>
+        <span
+          className={cx(
+            "flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
+            risk
+              ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+              : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400",
+          )}
+        >
+          {risk && <Warning className="size-3.5" aria-hidden />}
+          {SCOPE_LABELS[tool.scope]}
+          {risk && <span className="sr-only">: changes or sends mail</span>}
+        </span>
+      </div>
+      <p className="mt-1 text-xs text-zinc-500">{tool.description}</p>
+    </li>
   );
 }
 

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AGENT_TOOLS, agentTools, changesMail } from "~/lib/agents";
 
 // The test calls the tools through the HTTP handler of the MCP server. The mail
 // functions and the token check are mocks.
@@ -99,6 +100,24 @@ async function callTool(name: string, args: Record<string, unknown>) {
     structuredContent?: Record<string, unknown>;
     _meta?: Record<string, unknown>;
   };
+}
+
+async function listTools() {
+  const response = await server.fetch(
+    new Request("http://localhost:5180/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer test-token",
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    }),
+  );
+  const raw = await response.text();
+  const body = raw.startsWith("{") ? raw : raw.split("\n").find((line) => line.startsWith("data:"))!.slice(5);
+  return JSON.parse(body).result.tools as Record<string, unknown>[];
 }
 
 const base = { account_id: "acc-1", to: ["ada@example.com"], subject: "Files", body: "Here are the files." };
@@ -411,5 +430,37 @@ describe("review fixes", () => {
     });
     expect(result.isError).toBe(true);
     expect(mail.sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("tool list", () => {
+  // Settings and the /agents page show the list of app/lib/agents.ts.
+  it("is the same as the list that Settings and /agents show", async () => {
+    const registered = (await listTools()).map((tool) => ({
+      name: tool.name,
+      scope: (tool.securitySchemes as { scopes: string[] }[])[0].scopes[0],
+    }));
+    // Feedback is not configured in this test, so the server does not register send_feedback.
+    const shown = agentTools(false).map(({ name, scope }) => ({ name, scope }));
+    const byName = (a: { name: unknown }, b: { name: unknown }) => String(a.name).localeCompare(String(b.name));
+    expect(shown.sort(byName)).toEqual(registered.sort(byName));
+  });
+
+  it("shows send_feedback only when the server registers it", () => {
+    const names = (feedback: boolean) => agentTools(feedback).map((tool) => tool.name);
+    expect(names(false)).not.toContain("send_feedback");
+    expect(names(true)).toContain("send_feedback");
+  });
+
+  it("marks the tools that change or send mail", () => {
+    expect(AGENT_TOOLS.filter(changesMail).map((tool) => tool.name).sort()).toEqual([
+      "delete_draft",
+      "modify_threads",
+      "save_draft",
+      "send_message",
+      "send_with_files",
+      "set_category",
+      "unsubscribe",
+    ]);
   });
 });
