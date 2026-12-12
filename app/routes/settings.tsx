@@ -1,6 +1,7 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
+import { Collapsible } from "@base-ui/react/collapsible";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bell, BellSlash, CaretLeft, CaretRight, Check, Copy, Plus, SignOut, Trash, Warning, X } from "~/components/icons";
+import { ArrowLeft, Bell, BellSlash, CaretDown, CaretLeft, CaretRight, Check, Copy, Plus, SignOut, Trash, Warning, X } from "~/components/icons";
 import { data, Form, Link, redirect, useFetcher, useFetchers, useSubmit } from "react-router";
 import { toast } from "sonner";
 import { removeAccountPrompt, useConfirm } from "~/components/confirm-dialog";
@@ -740,19 +741,55 @@ function AiAgents({ agents, mcpUrl, tools }: { agents: AgentConnection[]; mcpUrl
           ))}
         </ul>
       )}
-      <h3 className="mt-6 text-sm font-medium">Tools</h3>
-      <p className="mb-3 text-sm text-zinc-500">
-        An agent that you connect can use these tools. The tools with a warning sign change or send your mail.{" "}
-        <Link to="/agents" className="text-accent-600 underline">
-          Learn more
-        </Link>
-      </p>
-      <ul className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
-        {tools.map((tool) => (
-          <ToolRow key={tool.name} tool={tool} />
-        ))}
-      </ul>
+      <AgentToolList tools={tools} />
     </section>
+  );
+}
+
+// The list has many rows, so it starts closed. The closed row tells the
+// number of tools and how many of them change or send mail.
+function AgentToolList({ tools }: { tools: AgentTool[] }) {
+  const [open, setOpen] = useState(false);
+  const risky = tools.filter(changesMail).length;
+  return (
+    <Collapsible.Root
+      open={open}
+      onOpenChange={setOpen}
+      className="mt-6 rounded-xl border border-zinc-200 dark:border-zinc-800"
+    >
+      <h3>
+        <Collapsible.Trigger className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left hover:bg-zinc-50 dark:hover:bg-zinc-900">
+          <span className="min-w-0">
+            <span className="block text-sm font-medium">Tools</span>
+            <span className="block text-xs text-zinc-500">
+              {tools.length} tools, {risky} of them change or send your mail
+            </span>
+          </span>
+          <CaretDown
+            className={cx(
+              "size-4 shrink-0 text-zinc-400 transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
+              open && "rotate-180",
+            )}
+            aria-hidden
+          />
+        </Collapsible.Trigger>
+      </h3>
+      {/* Height and opacity, 200 ms. Base UI measures the list height. With
+          reduced motion, the list only fades. */}
+      <Collapsible.Panel className="h-(--collapsible-panel-height) overflow-hidden transition-[height,opacity] duration-200 ease-out data-ending-style:h-0 data-ending-style:opacity-0 data-starting-style:h-0 data-starting-style:opacity-0 motion-reduce:transition-opacity">
+        <p className="border-t border-zinc-200 px-4 py-3 text-sm text-zinc-500 dark:border-zinc-800">
+          An agent that you connect can use these tools. The tools with a warning sign change or send your mail.{" "}
+          <Link to="/agents" className="text-accent-600 underline">
+            Learn more
+          </Link>
+        </p>
+        <ul className="divide-y divide-zinc-200 border-t border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+          {tools.map((tool) => (
+            <ToolRow key={tool.name} tool={tool} />
+          ))}
+        </ul>
+      </Collapsible.Panel>
+    </Collapsible.Root>
   );
 }
 
