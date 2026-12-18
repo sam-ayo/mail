@@ -11,8 +11,12 @@ import { env } from "./env.server";
  * request.
  */
 
-/** The time to run the upload command. */
-export const SEND_LINK_TTL_MS = 60 * 60 * 1000;
+/**
+ * The time to run the upload command. The URL can send the email, and it goes
+ * into the context, logs, and transcripts of the agent, so it lasts only a
+ * short time.
+ */
+export const SEND_LINK_TTL_MS = 10 * 60 * 1000;
 /** Node limits the request line and headers to 16 KB, so the token must stay well below it. */
 const MAX_TOKEN_CHARS = 10_000;
 

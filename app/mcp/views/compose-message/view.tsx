@@ -61,7 +61,9 @@ type Ready = Extract<ReturnType<typeof useToolContext<"compose_message">>, { sta
 type Output = Ready["toolOutput"];
 type FileInput = NonNullable<NonNullable<Ready["toolInput"]>["attachments"]>[number];
 
-function formatSize(bytes: number) {
+function formatSize(bytes: number | null) {
+  // A url file downloads only when the email goes, so its size is not known yet.
+  if (bytes === null) return "link";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;

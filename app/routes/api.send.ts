@@ -1,27 +1,30 @@
 import type { ReplyContext } from "~/lib/compose";
 import { isEmail, parseAddressList } from "~/lib/mail";
 import { requireUserId } from "~/server/auth.server";
+import { BodyTooLarge, readLimited } from "~/server/body.server";
 import { forwardedAttachments, sendMessage } from "~/server/mail.server";
-import { rateLimit } from "~/server/rate-limit.server";
+import { ProviderError } from "~/server/providers/types";
 import { cleanReplyContext, errorMessage } from "~/server/util.server";
 import type { Route } from "./+types/api.send";
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 /** The attachments, the body and the form encoding. A larger request stops before the server reads it. */
 const MAX_REQUEST_BYTES = 30 * 1024 * 1024;
-/** The most messages that a workspace can send in one hour. It limits the damage of a stolen session. */
-const SENDS_PER_HOUR = 100;
 
 export async function action({ request }: Route.ActionArgs) {
   const userId = await requireUserId(request);
-  const length = Number(request.headers.get("content-length"));
-  if (length > MAX_REQUEST_BYTES) {
+  // A chunked body has no Content-Length, so the read also stops at the limit.
+  let body: Uint8Array<ArrayBuffer>;
+  try {
+    body = await readLimited(request, MAX_REQUEST_BYTES);
+  } catch (error) {
+    if (!(error instanceof BodyTooLarge)) throw error;
     return Response.json({ error: "Attachments must be 25 MB or less in total." }, { status: 413 });
   }
-  if (!(await rateLimit(`send:${userId}`, SENDS_PER_HOUR, 60 * 60))) {
-    return Response.json({ error: "You sent too many messages in the last hour. Try again later." }, { status: 429 });
-  }
-  const form = await request.formData();
+  const form = await new Response(body, { headers: { "content-type": request.headers.get("content-type") ?? "" } })
+    .formData()
+    .catch(() => null);
+  if (!form) return Response.json({ error: "Invalid form data." }, { status: 400 });
   const text = (name: string) => String(form.get(name) ?? "");
 
   const to = parseAddressList(text("to"));
@@ -92,6 +95,10 @@ export async function action({ request }: Route.ActionArgs) {
     );
     return Response.json({ ok: true });
   } catch (error) {
+    // sendMessage counts the send limit of the workspace.
+    if (error instanceof ProviderError && error.status === 429) {
+      return Response.json({ error: error.message }, { status: 429 });
+    }
     return Response.json({ error: `The message did not send: ${errorMessage(error)}` }, { status: 502 });
   }
 }

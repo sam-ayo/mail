@@ -563,3 +563,18 @@ export function suggestContacts(contacts: Contact[], text: string, exclude: stri
     .slice(0, limit)
     .map((c) => c.contact);
 }
+
+/**
+ * The email frame lets images load only from the image proxy and the
+ * attachment route, not from other paths of the app. A CSP source with a path
+ * needs a full origin, and the app has more than one host (the demo host). So
+ * the server writes this placeholder in the CSP, and the browser puts the
+ * sources with its own origin in place of it.
+ */
+export const FRAME_IMAGE_SOURCES = "__FRAME_IMAGE_SOURCES__";
+
+/** The email document for the frame, with the image sources of this origin in its CSP. */
+export function withFrameOrigin(html: string, origin: string) {
+  // The CSP is in the head, before the email, so the first match is the CSP.
+  return html.replace(FRAME_IMAGE_SOURCES, () => `${origin}/api/image ${origin}/api/attachments/`);
+}

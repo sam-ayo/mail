@@ -31,12 +31,21 @@ interface PushPayload {
 /** A thread gets one notification. More new threads than this get one summary notification. */
 const MAX_THREAD_NOTIFICATIONS = 3;
 
+/** The endpoint has a subscription of another workspace. The browser must not take it. */
+export class SubscriptionTaken extends Error {}
+
 export async function saveSubscription(userId: string, subscription: PushSubscriptionInput) {
-  await query(
+  // Only the workspace that saved an endpoint can change it. Otherwise a person
+  // who knows the endpoint of another workspace could move it to their own,
+  // and the other workspace could not delete it.
+  const rows = await query(
     `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth) VALUES ($1, $2, $3, $4)
-     ON CONFLICT (endpoint) DO UPDATE SET user_id = $2, p256dh = $3, auth = $4`,
+     ON CONFLICT (endpoint) DO UPDATE SET p256dh = $3, auth = $4
+     WHERE push_subscriptions.user_id = $2
+     RETURNING 1`,
     [subscription.endpoint, userId, subscription.keys.p256dh, subscription.keys.auth],
   );
+  if (rows.length === 0) throw new SubscriptionTaken("This push endpoint belongs to another workspace.");
   // Start the mail check again from now. Without this, a person who turns
   // notifications on again gets a notification for each thread since the last check.
   await query(

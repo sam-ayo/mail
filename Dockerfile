@@ -1,4 +1,5 @@
-FROM node:24-alpine AS base
+# node:24-alpine, pinned by digest so the tag cannot change the image with no review.
+FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS base
 RUN corepack enable
 
 FROM base AS development-dependencies-env

@@ -9,7 +9,7 @@ import type {
   ThreadCategory,
   ThreadSummary,
 } from "~/lib/mail";
-import { attachmentUrl, threadKey, unsubscribeMethod } from "~/lib/mail";
+import { attachmentUrl, isEmail, threadKey, unsubscribeMethod } from "~/lib/mail";
 import type { Account } from "./accounts.server";
 import { getAccount, listAccounts } from "./accounts.server";
 import { createDemoProvider } from "./providers/demo.server";
@@ -24,6 +24,22 @@ import { emailDocument, hasQuotedHtml, sanitizeEmailHtml } from "./sanitize.serv
 import { aiSortingOn, categoriesFor } from "./triage.server";
 import { errorMessage, parseAddresses } from "./util.server";
 import { safeRequest } from "./safe-net.server";
+import { rateLimit } from "./rate-limit.server";
+
+/**
+ * The most messages that a workspace can send in one hour, from all paths
+ * together: the web app, the MCP tools, the upload URL, and unsubscribe
+ * emails. It limits the damage of a stolen session or token, and of an agent
+ * that an email tricks into a send loop.
+ */
+export const SENDS_PER_HOUR = 100;
+
+/** Counts one send for the workspace. Throws a 429 error when the workspace sent too many in the last hour. */
+async function countSend(userId: string) {
+  if (!(await rateLimit(`send:${userId}`, SENDS_PER_HOUR, 60 * 60))) {
+    throw new ProviderError("You sent too many messages in the last hour. Try again later.", 429);
+  }
+}
 
 export function providerFor(account: Account): MailProvider {
   switch (account.provider) {
@@ -298,6 +314,7 @@ export async function sendMessage(
   draftId?: string,
 ) {
   const account = await requireAccount(userId, accountId);
+  await countSend(userId);
   await providerFor(account).send(message, { draftId });
 }
 
@@ -384,7 +401,9 @@ export async function unsubscribe(
       if (!target.mailto) throw error;
     }
   }
-  await provider.send(unsubscribeEmail(target.mailto!));
+  const email = unsubscribeEmail(target.mailto!);
+  await countSend(userId);
+  await provider.send(email);
   return { method: "email" };
 }
 
@@ -413,23 +432,48 @@ async function postOneClick(url: string) {
   }
 }
 
-/** Makes the email for a `mailto:` unsubscribe address, with its subject and body. */
-function unsubscribeEmail(mailto: string): OutgoingMessage {
+/** The longest subject from a `mailto:` unsubscribe address that the email keeps. */
+const MAX_UNSUBSCRIBE_SUBJECT = 100;
+
+/**
+ * Makes the email for a `mailto:` unsubscribe address. The sender of the
+ * mailing list writes the header, so the email goes to one address only, with
+ * a fixed body. Thus a click on Unsubscribe cannot send the text of a spammer
+ * to many people from the account of the user. Some lists need their subject
+ * (for example a list ID), so the email keeps a short subject on one line.
+ */
+export function unsubscribeEmail(mailto: string): OutgoingMessage {
   const [address, query = ""] = mailto.replace(/^mailto:/i, "").split("?");
-  const fields = new Map(
-    query
-      .split("&")
-      .filter(Boolean)
-      .map((pair) => {
-        const [key, value = ""] = pair.split("=");
-        return [decodeURIComponent(key).toLowerCase(), decodeURIComponent(value)] as const;
-      }),
-  );
-  const to = parseAddresses(decodeURIComponent(address));
-  if (to.length === 0) throw new ProviderError("The unsubscribe address is not valid", 400);
-  const text = fields.get("body") || "Unsubscribe";
-  const html = `<p>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`;
-  return { to, cc: [], bcc: [], subject: fields.get("subject") || "Unsubscribe", text, html, attachments: [] };
+  const fields = new Map<string, string>();
+  for (const pair of query.split("&").filter(Boolean)) {
+    const [key, value = ""] = pair.split("=");
+    try {
+      fields.set(decodeURIComponent(key).toLowerCase(), decodeURIComponent(value));
+    } catch {
+      // A field that does not decode is not used.
+    }
+  }
+  let to: ReturnType<typeof parseAddresses> = [];
+  try {
+    to = parseAddresses(decodeURIComponent(address));
+  } catch {
+    // The error below.
+  }
+  // The `to` field of a mailto URL can add more recipients, as can a list in the address part.
+  if (to.length !== 1 || !isEmail(to[0].email) || fields.has("to") || fields.has("cc") || fields.has("bcc")) {
+    throw new ProviderError("The unsubscribe address is not valid", 400);
+  }
+  const given = fields.get("subject")?.trim() ?? "";
+  const subject = given && given.length <= MAX_UNSUBSCRIBE_SUBJECT && !/[\u0000-\u001f\u007f]/.test(given) ? given : "Unsubscribe";
+  return {
+    to: [{ email: to[0].email }],
+    cc: [],
+    bcc: [],
+    subject,
+    text: "Unsubscribe",
+    html: "<p>Unsubscribe</p>",
+    attachments: [],
+  };
 }
 
 /** The unread conversations of each account that the count looks at for their categories. */

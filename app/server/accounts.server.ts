@@ -98,6 +98,26 @@ export async function deleteExpiredDemoUsers() {
 }
 
 /**
+ * Deletes the OAuth clients that registered with RFC 7591 (dynamic client
+ * registration) more than one day ago, but that no user connected. The
+ * registration is open to all, so a script could fill the table. A client
+ * that comes back registers again. Clients with a Client ID Metadata Document
+ * (clientDiscoveryId) are not deleted.
+ */
+export async function deleteUnusedOAuthClients() {
+  const rows = await query(
+    `DELETE FROM "oauthClient" c
+     WHERE c."clientDiscoveryId" IS NULL
+       AND c."createdAt" < now() - interval '1 day'
+       AND NOT EXISTS (SELECT 1 FROM "oauthConsent" x WHERE x."clientId" = c."clientId")
+       AND NOT EXISTS (SELECT 1 FROM "oauthRefreshToken" r WHERE r."clientId" = c."clientId")
+       AND NOT EXISTS (SELECT 1 FROM "oauthAccessToken" t WHERE t."clientId" = c."clientId")
+     RETURNING 1`,
+  );
+  return rows.length;
+}
+
+/**
  * Gives the workspace for a user ID. A merged workspace gives the workspace
  * that it joined. An unknown ID gives undefined. With a session version, a
  * workspace that has a different version also gives undefined: a person
