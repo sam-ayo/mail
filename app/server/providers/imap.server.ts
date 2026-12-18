@@ -8,6 +8,7 @@ import type { Address, MailboxFolder, Message, Thread, ThreadAction, ThreadSumma
 import type { Account, ImapCredentials } from "../accounts.server";
 import { accountWorks, setAccountStatus } from "../accounts.server";
 import { buildMime, errorMessage, parseListUnsubscribe, snippetFromText } from "../util.server";
+import { previewFromPart, previewPart, type PreviewPart } from "./imap-preview.server";
 import type { ListOptions, MailProvider, OutgoingMessage, ThreadPage } from "./types";
 import { ProviderAuthError, ProviderError } from "./types";
 
@@ -45,6 +46,19 @@ interface PooledConnection {
 const IDLE_TIMEOUT = 5 * 60_000;
 const globalPool = globalThis as unknown as { __imapPool?: Map<string, PooledConnection> };
 const pool = (globalPool.__imapPool ??= new Map<string, PooledConnection>());
+
+// The list previews, by account, mailbox, UIDVALIDITY and UID. A message with
+// a UID never changes, so a refresh or the next page does not fetch it again.
+// The cache is in memory only, so no mail content stays on a disk.
+const PREVIEW_CACHE_SIZE = 5000;
+const globalPreviews = globalThis as unknown as { __imapPreviews?: Map<string, string> };
+const previewCache = (globalPreviews.__imapPreviews ??= new Map<string, string>());
+
+function rememberPreview(key: string, preview: string) {
+  previewCache.delete(key);
+  previewCache.set(key, preview);
+  if (previewCache.size > PREVIEW_CACHE_SIZE) previewCache.delete(previewCache.keys().next().value!);
+}
 
 function createClient(credentials: ImapCredentials) {
   return new ImapFlow({
@@ -241,6 +255,46 @@ export function createImapProvider(account: Account): MailProvider {
     return created.path;
   }
 
+  /**
+   * The previews of the messages, by UID. Each message needs the start of one
+   * text part. The messages that need the same section share one FETCH.
+   */
+  async function fetchPreviews(imap: ImapFlow, path: string, messages: FetchMessageObject[]) {
+    const previews = new Map<number, string>();
+    const validity = typeof imap.mailbox === "object" ? String(imap.mailbox.uidValidity) : "";
+    const cacheKey = (uid: number) => `${account.id}\0${path}\0${validity}\0${uid}`;
+    const parts = new Map<number, PreviewPart>();
+    const bySection = new Map<string, number[]>();
+    for (const message of messages) {
+      const cached = previewCache.get(cacheKey(message.uid));
+      if (cached !== undefined) {
+        previews.set(message.uid, cached);
+        continue;
+      }
+      const part = previewPart(message.bodyStructure);
+      if (!part) continue;
+      parts.set(message.uid, part);
+      const section = `${part.part}:${part.maxLength}`;
+      bySection.set(section, [...(bySection.get(section) ?? []), message.uid]);
+    }
+    for (const uids of bySection.values()) {
+      const { part: section, maxLength } = parts.get(uids[0])!;
+      for await (const message of imap.fetch(
+        uids.join(","),
+        { bodyParts: [{ key: section, maxLength }] },
+        { uid: true },
+      )) {
+        const part = parts.get(message.uid);
+        const content = message.bodyParts?.get(section.toLowerCase());
+        if (!part || !content) continue;
+        const preview = previewFromPart(content, part, message.binaryParts?.has(section.toLowerCase()));
+        previews.set(message.uid, preview);
+        rememberPreview(cacheKey(message.uid), preview);
+      }
+    }
+    return previews;
+  }
+
   function summarize(path: string, message: FetchMessageObject, folder: MailboxFolder): ThreadSummary {
     const envelope = message.envelope;
     const people =
@@ -319,14 +373,23 @@ export function createImapProvider(account: Account): MailProvider {
         const pageUids = uids.sort((a, b) => b - a).slice(offset, offset + limit);
         if (pageUids.length === 0) return { threads: [] };
 
-        const threads: ThreadSummary[] = [];
+        const messages: FetchMessageObject[] = [];
         for await (const message of imap.fetch(
           pageUids.join(","),
           { envelope: true, flags: true, bodyStructure: true, internalDate: true },
           { uid: true },
         )) {
-          threads.push(summarize(path, message, folder));
+          messages.push(message);
         }
+        // A list without previews is better than no list.
+        const previews = await fetchPreviews(imap, path, messages).catch((error) => {
+          console.error("IMAP previews failed", account.id, errorMessage(error));
+          return new Map<number, string>();
+        });
+        const threads = messages.map((message) => ({
+          ...summarize(path, message, folder),
+          snippet: previews.get(message.uid) ?? "",
+        }));
         threads.sort((a, b) => b.date.localeCompare(a.date));
         const next = offset + limit;
         return { threads, nextCursor: next < uids.length ? String(next) : undefined };
