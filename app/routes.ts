@@ -11,6 +11,7 @@ export default [
   route("auth/:provider/callback", "routes/auth.callback.tsx"),
   route("connect/demo", "routes/connect.demo.tsx"),
   route("connect/hosted", "routes/connect.hosted.tsx"),
+  route("connect/purelymail", "routes/connect.purelymail.tsx"),
   route("logout", "routes/logout.tsx"),
   route("oauth/login", "routes/oauth.login.tsx"),
   route("oauth/consent", "routes/oauth.consent.tsx"),

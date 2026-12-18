@@ -1,6 +1,6 @@
 import { ArrowLeft } from "~/components/icons";
 import { data, Link, redirect } from "react-router";
-import { ErrorNote, HostedForm, ProviderButtons, SignInCard } from "~/components/sign-in";
+import { ErrorNote, HostedForm, ProviderButtons, PurelymailForm, SignInCard } from "~/components/sign-in";
 import { getUser } from "~/server/auth.server";
 import { oauthConfigured } from "~/server/env.server";
 import { getSession, sessionStorage } from "~/server/session.server";
@@ -46,6 +46,8 @@ export default function AddAccount({ loaderData }: Route.ComponentProps) {
       <ErrorNote error={error} />
 
       <ProviderButtons configured={configured} />
+
+      <PurelymailForm />
 
       {configured.hosted && <HostedForm label="Add a hosted address" />}
     </SignInCard>

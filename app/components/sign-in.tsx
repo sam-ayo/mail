@@ -137,3 +137,45 @@ export function HostedForm({ label, email, open = false }: { label: string; emai
     </details>
   );
 }
+
+/** Adds a Purelymail mailbox over IMAP and SMTP. Only /accounts/add shows it. */
+export function PurelymailForm() {
+  return (
+    <details className="group mt-4 text-sm">
+      <summary className="cursor-pointer list-none text-center text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
+        Add a Purelymail mailbox
+      </summary>
+      <Form method="post" action="/connect/purelymail" className="mt-3 flex flex-col gap-2">
+        <input
+          name="email"
+          type="email"
+          required
+          maxLength={254}
+          placeholder="Purelymail address"
+          autoComplete="username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="next"
+          className={inputClass}
+        />
+        <input
+          name="password"
+          type="password"
+          required
+          maxLength={1024}
+          placeholder="Purelymail password"
+          autoComplete="current-password"
+          className={inputClass}
+        />
+        <p className="text-xs text-zinc-500">
+          mail by samayo reads the mailbox over IMAP (imap.purelymail.com) and sends over SMTP (smtp.purelymail.com).
+          It keeps the password encrypted.
+        </p>
+        <button className="flex h-10 items-center justify-center gap-2 rounded-xl border border-zinc-200 font-medium press hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800">
+          <EnvelopeSimple className="size-4" /> Continue
+        </button>
+      </Form>
+    </details>
+  );
+}
