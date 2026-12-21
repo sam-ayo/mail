@@ -22,7 +22,7 @@ const QUOTE_MARKERS = /class="[^"]*(gmail_quote|yahoo_quoted)|type="cite"|id="(d
 // with the frame, see EmailFrame.
 //
 // In dark mode, the frame inverts the email and turns the hue back, so most
-// colours keep their hue. The frame is transparent, so the email shows on the
+// colours keep their hue. The frame is transparent in both themes, so the email shows on the
 // colour of the message card. Images and background images get a second inversion,
 // so they show with their true colours. The parent sets the "dark" class.
 // The body background must stay transparent, also over an inline style on the
@@ -35,7 +35,7 @@ const QUOTE_MARKERS = /class="[^"]*(gmail_quote|yahoo_quoted)|type="cite"|id="(d
 // document could scroll, the wheel or the finger would scroll the email inside
 // the frame, and the conversation would not move.
 const BASE_STYLES = `
-html,body{margin:0;padding:0;background:#fff;color:#18181b}
+html,body{margin:0;padding:0;background:transparent;color:#18181b}
 html,html:root{overflow:hidden !important}
 html body,html:root{height:auto !important;min-height:0 !important}
 body{font:14px/1.55 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;overflow-wrap:anywhere;padding:4px 2px}
