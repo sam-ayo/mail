@@ -3,7 +3,27 @@
   "mcpServers": {
     "mail": {
       "type": "streamable-http",
-      "url": "https://mail.samayo.me/mcp"
+      "url": "https://mail.samayo.me/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://mail.samayo.me/api/auth/oauth2/authorize",
+            "tokenUrl": "https://mail.samayo.me/api/auth/oauth2/token",
+            "client": {
+              "mode": "cimd"
+            },
+            "authorizationServerBase": "https://mail.samayo.me/api/auth",
+            "resource": "https://mail.samayo.me/mcp",
+            "baseScopes": [
+              "offline_access",
+              "mail:read",
+              "mail:write",
+              "mail:send"
+            ]
+          }
+        }
+      }
     }
   }
 }

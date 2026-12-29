@@ -19,13 +19,13 @@ The tools sync from the server. Each tool has a title and all three hints.
 | `find_contacts` | Find contacts | yes | no | no |
 | `compose_message` | Write email | yes | no | no |
 | `modify_threads` | Change threads | no | yes | no |
-| `set_category` | Set category | no | no | no |
-| `save_draft` | Save draft | no | no | no |
+| `set_category` | Set category | no | yes | no |
+| `save_draft` | Save draft | no | yes | no |
 | `delete_draft` | Delete draft | no | yes | no |
 | `send_message` | Send email | no | yes | yes |
 | `send_with_files` | Send email with local files | no | yes | yes |
-| `unsubscribe` | Unsubscribe | no | no | yes |
-| `send_feedback` | Send feedback | no | no | yes |
+| `unsubscribe` | Unsubscribe | no | yes | yes |
+| `send_feedback` | Send feedback | no | yes | yes |
 
 `compose_message` sends nothing. Its view sends only when the user presses Send, through `send_message`, which Claude asks the user to allow.
 

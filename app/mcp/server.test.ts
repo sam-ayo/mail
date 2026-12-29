@@ -452,6 +452,22 @@ describe("tool list", () => {
     expect(names(true)).toContain("send_feedback");
   });
 
+  it("sets the three hints of the directories on every tool", async () => {
+    const tools = (await listTools()) as { name: string; annotations: Record<string, unknown> }[];
+    for (const { name, annotations } of tools) {
+      expect(annotations, name).toMatchObject({
+        readOnlyHint: expect.any(Boolean),
+        destructiveHint: expect.any(Boolean),
+        openWorldHint: expect.any(Boolean),
+      });
+    }
+    // Each tool that changes mail can overwrite data, delete it, or send something that cannot come back.
+    const destructive = tools.filter((tool) => tool.annotations.destructiveHint).map((tool) => tool.name);
+    expect(destructive.sort()).toEqual(
+      agentTools(false).filter(changesMail).map((tool) => tool.name).sort(),
+    );
+  });
+
   it("marks the tools that change or send mail", () => {
     expect(AGENT_TOOLS.filter(changesMail).map((tool) => tool.name).sort()).toEqual([
       "delete_draft",

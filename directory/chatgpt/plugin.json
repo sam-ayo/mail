@@ -16,14 +16,16 @@
       "interface": {
         "displayName": "mail by samayo",
         "shortDescription": "All your email, in the chat",
-        "longDescription": "mail by samayo connects ChatGPT to the email in all the accounts of your mail by samayo workspace: Gmail, Outlook, Microsoft 365, and hosted addresses.\n\nAsk ChatGPT to summarize your unread mail, find a conversation, read an attachment, or archive and star messages. When you ask for an email, ChatGPT shows it in the chat: the sender, the recipients, the subject, and the body. You edit any field and press Send. Nothing goes out until you send it.\n\nYou sign in with your mail by samayo workspace and allow the permissions on a consent page. You can disconnect ChatGPT at any time in Settings › AI agents.",
+        "longDescription": "mail by samayo connects ChatGPT to the email in all the accounts of your mail by samayo workspace: Gmail, Outlook, Microsoft 365, IMAP, and hosted addresses.\n\nAsk ChatGPT to summarize your unread mail, find a conversation, read an attachment, find a contact, save a draft, unsubscribe from a mailing list, or archive and star messages. When you ask for an email, ChatGPT shows it in the chat: the sender, the recipients, the subject, and the body. You edit any field and press Send. Nothing goes out until you send it.\n\nYou sign in with your mail by samayo workspace and allow the permissions on a consent page. You can disconnect ChatGPT at any time in Settings › AI agents.",
         "developerName": "Samuel Adeoye",
         "category": "Productivity",
         "capabilities": [
           "Search and read email in all your accounts",
           "Summarize unread mail",
           "Read attachments",
-          "Archive, star, delete, and mark mail as read",
+          "Archive, star, sort, delete, and mark mail as read",
+          "Find contacts and save drafts",
+          "Unsubscribe from mailing lists",
           "Write an email that you edit and send in the chat"
         ],
         "websiteURL": "https://mail.samayo.me/agents",

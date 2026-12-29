@@ -95,7 +95,7 @@ const server = new MCPServer({
     "To write an email, use compose_message, so that the user can edit it and send it from the chat. " +
     "To send a file from the local disk, use send_with_files." +
     (feedbackConfigured()
-      ? " If a tool blocks you, fails, or cannot do what the user asks, report it with send_feedback."
+      ? " If a tool blocks you, fails, or cannot do what the user asks, offer to report it with send_feedback."
       : ""),
   oauth,
   logging: { enabled: !env.isProduction },
@@ -110,7 +110,8 @@ async function workspaceOf(auth: { user: { id: string } }) {
   return userId;
 }
 
-// Directories read all three hints, so every tool sets each of them.
+// Directories read all three hints, so every tool sets each of them. A tool that overwrites data or
+// sends something that cannot come back is destructive, also when only some of its inputs do it.
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
@@ -593,7 +594,8 @@ export const saveDraftTool = server.tool(
       "To change a draft, give its draft_id and the full new content; the draft_id can change after each save. " +
       "Drafts do not keep attachments. Hosted addresses do not have drafts.",
     inputSchema: draftInput,
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    // With a draft_id, it overwrites the content of that draft.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     securitySchemes: scopes("mail:write"),
   },
   (input, ctx) =>
@@ -655,7 +657,8 @@ export const setCategoryTool = server.tool(
       thread_ids: z.array(z.string()).min(1).max(100),
       category: z.enum(THREAD_CATEGORIES),
     }),
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    // It overwrites the category, and changes how AI sorting treats the sender.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     securitySchemes: scopes("mail:write"),
   },
   ({ account_id, thread_ids, category }, ctx) =>
@@ -709,7 +712,7 @@ export const unsubscribeTool = server.tool(
         .describe("The message with the unsubscribe data. The default is the newest message that has it."),
     }),
     // It sends a request or an email to the sender, each time, and the user cannot undo it in the app.
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     securitySchemes: scopes("mail:send"),
   },
   ({ account_id, thread_id, message_id }, ctx) =>
@@ -751,7 +754,7 @@ export const sendFeedback = feedbackConfigured()
           "a result that is wrong, or a description that is not clear. " +
           "Only the developers can read the report. Do not put email content, names, email addresses, " +
           "subjects, account IDs, or other personal data in it. Describe the problem in general terms. " +
-          "You do not need to ask the user before you send feedback.",
+          "Tell the user what the report says, and send it only if the user agrees.",
         inputSchema: z.object({
           kind: z.enum(FEEDBACK_KINDS).describe(
             "blocked: you could not finish the task. bug: a tool gave an error or a wrong result. " +
@@ -768,7 +771,8 @@ export const sendFeedback = feedbackConfigured()
                 "Include the error text, but remove personal data from it.",
             ),
         }),
-        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+        // The user cannot take back a report.
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
         securitySchemes: scopes("mail:read"),
       },
       (input, ctx) =>
