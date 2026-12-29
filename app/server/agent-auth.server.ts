@@ -1,5 +1,4 @@
 import { createHmac } from "node:crypto";
-import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { mcp } from "@better-auth/mcp";
 import { betterAuth, type BetterAuthPlugin } from "better-auth";
@@ -9,6 +8,7 @@ import { jwt } from "better-auth/plugins";
 import * as z from "zod";
 import { MAIL_SCOPES, type MailScope } from "~/lib/agents";
 import { MCP_RESOURCE } from "./agent-connections.server";
+import { clientMetadataDocuments } from "./client-metadata.server";
 import { pool } from "./db.server";
 import { env } from "./env.server";
 
@@ -83,7 +83,7 @@ function createAgentAuth() {
         // 90 days, the same as a mail session.
         refreshTokenExpiresIn: 60 * 60 * 24 * 90,
       }),
-      cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
+      clientMetadataDocuments({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
       workspaceSignIn(),
     ],
   });
