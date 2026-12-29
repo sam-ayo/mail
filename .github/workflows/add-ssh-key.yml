@@ -1,0 +1,39 @@
+name: Add SSH key
+
+# One-time workflow. It adds one public key to the VM and shows the host key
+# fingerprint. Remove this file after the run.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  add:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      HOST: ubuntu@${{ vars.DEPLOY_HOST }}
+      PUBLIC_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID9rW9b7lloFhheZBxgm9yOdEeLukCV9q/wVVob3GC0G sam-mac-mail-vm-2026-12-28
+    steps:
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519
+      - name: Add the key
+        run: |
+          printf '%s\n' "$PUBLIC_KEY" | ssh -o StrictHostKeyChecking=yes "$HOST" 'set -e
+            read -r key
+            file=~/.ssh/authorized_keys
+            if grep -qxF "$key" "$file"; then echo "Key already there"; exit 0; fi
+            # Keep the last key intact if the file has no newline at the end.
+            [ -z "$(tail -c1 "$file")" ] || echo >> "$file"
+            printf "%s\n" "$key" >> "$file"
+            echo "Key added"'
+      - name: Show the host key fingerprint
+        run: ssh -o StrictHostKeyChecking=yes "$HOST" ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
