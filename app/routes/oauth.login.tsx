@@ -1,4 +1,4 @@
-import { redirect } from "react-router";
+import { redirectDocument } from "react-router";
 import { GoogleIcon, Logo, MicrosoftIcon } from "~/components/ui";
 import { getAgentAuth } from "~/server/agent-auth.server";
 import { getUserId } from "~/server/auth.server";
@@ -32,7 +32,9 @@ export async function loader({ request }: Route.LoaderArgs) {
   for (const [key, value] of url.searchParams) {
     if (!SIGNED_QUERY_PARAMS.includes(key)) authorize.searchParams.append(key, value);
   }
-  const response = redirect(authorize.pathname + authorize.search);
+  // The authorize endpoint is not a page. After the /review form, a client-side
+  // redirect to it shows an empty page, so the browser must load it.
+  const response = redirectDocument(authorize.pathname + authorize.search);
   for (const cookie of headers.getSetCookie()) response.headers.append("Set-Cookie", cookie);
   return response;
 }
