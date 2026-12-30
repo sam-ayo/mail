@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRevalidator } from "react-router";
 import { useTheme } from "~/components/theme";
+import { withFrameOrigin } from "~/lib/mail";
 
 // The server render has no layout. useLayoutEffect there only gives a warning.
 const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -172,7 +173,7 @@ export function EmailFrame({
       const doc = frame?.contentDocument;
       if (!doc) return;
       doc.open();
-      doc.write(html);
+      doc.write(withFrameOrigin(html, window.location.origin));
       doc.close();
       written = doc;
       doc.body.classList.toggle("hide-quotes", !showQuotesRef.current);

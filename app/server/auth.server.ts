@@ -5,6 +5,7 @@ import type { ProviderKind } from "~/lib/mail";
 import type { Credentials } from "./accounts.server";
 import type { OAuthCredentials } from "./accounts.server";
 import {
+  bumpSessionVersion,
   createUser,
   findAccountWorkspaces,
   findSignIn,
@@ -184,10 +185,15 @@ export async function redirectWithError(session: Session, to: string, error: str
 
 /**
  * Signs out of mail, and out of the Better Auth session of an OAuth flow. The
+ * session cookie has no record on the server, so a copy of it would stay
+ * valid. Thus a new session version makes all the session cookies of the
+ * workspace invalid: the other browsers of the workspace log out too. The
  * agents that the workspace allowed stay connected.
  */
 export async function signOut(request: Request) {
   const session = await getSession(request);
+  const userId = await sessionUser(session);
+  if (userId) await bumpSessionVersion(userId);
   const headers = new Headers({ "Set-Cookie": await sessionStorage.destroySession(session) });
   // Better Auth starts only for a browser that started an OAuth flow.
   if (request.headers.get("Cookie")?.includes("agent-auth.session_token")) {

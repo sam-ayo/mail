@@ -5,7 +5,8 @@ The app runs on one Oracle Cloud "Always Free" VM. Caddy gives HTTPS, and Docker
 - `compose.yaml`: two app containers (`app-a` and `app-b`) and Caddy. The deploy replaces one app container at a time, so the site does not stop.
 - `Caddyfile`: HTTPS for `mail.samayo.me` and `mail.demo.samayo.me`, and the security headers.
 - `cloud-init.yaml`: the first boot of the VM. It installs Docker, security updates, and fail2ban, and opens ports 80 and 443.
-- `.github/workflows/deploy.yml`: builds the ARM image, pushes it to GHCR, and deploys it on each push to `main`.
+- `deploy.sh`: the only command that the deploy key can run on the VM. It pulls the image of a commit and replaces the app containers one at a time.
+- `.github/workflows/deploy.yml`: builds the ARM image, pushes it to GHCR, and deploys it on each push to `main`, after a reviewer approves the `Production` environment.
 
 ## Create the VM
 
@@ -36,12 +37,30 @@ The names are in `.env.example`, plus `HOSTED_MAILBOXES`, `HOSTED_MAIL_PASSWORD`
 
 ## Connect GitHub Actions
 
-1. Make an SSH key only for deploys: `ssh-keygen -t ed25519 -N '' -f deploy_key`. Add `deploy_key.pub` to `/home/ubuntu/.ssh/authorized_keys` on the VM.
-2. In the repository settings:
-   - Variable `DEPLOY_HOST`: the IP address of the VM.
-   - Secret `DEPLOY_SSH_KEY`: the content of `deploy_key`.
-   - Secret `DEPLOY_KNOWN_HOSTS`: the output of `ssh-keyscan <IP>`.
-3. Delete `deploy_key` from your computer. Run the Deploy workflow (Actions › Deploy › Run workflow).
+The `ubuntu` user is in the `docker` group, which is equal to root, and `/opt/mail/app.env` has all the secrets. Thus the deploy key can run only `deploy.sh`, and a reviewer must approve each deploy.
+
+1. Copy the files to the VM. Root owns `deploy.sh`, so the deploy key cannot change it:
+
+   ```sh
+   scp deploy/compose.yaml deploy/Caddyfile deploy/deploy.sh ubuntu@<IP>:/tmp/
+   ssh ubuntu@<IP> 'mv /tmp/compose.yaml /tmp/Caddyfile /opt/mail/ &&
+     sudo install -o root -g root -m 755 /tmp/deploy.sh /opt/mail/deploy.sh && rm /tmp/deploy.sh'
+   ```
+
+2. Make an SSH key only for deploys: `ssh-keygen -t ed25519 -N '' -f deploy_key`. Add this line to `/home/ubuntu/.ssh/authorized_keys` on the VM, with the content of `deploy_key.pub` at the end:
+
+   ```
+   command="/opt/mail/deploy.sh",restrict ssh-ed25519 AAAA... deploy
+   ```
+
+3. In the repository settings, under Environments, open (or add) `Production`:
+   - Required reviewers: add yourself. Turn on "Prevent self-review" only if another person can approve.
+   - Deployment branches and tags: `main` only.
+   - Environment secret `DEPLOY_SSH_KEY`: the content of `deploy_key`.
+   - Environment secret `DEPLOY_KNOWN_HOSTS`: the output of `ssh-keyscan <IP>`.
+   - Delete the repository secrets with the same names, so that only the deploy job can read them.
+   - Keep `DEPLOY_HOST` (the IP address of the VM) as a repository variable. The `if` of the deploy job reads it before the job enters the environment.
+4. Delete `deploy_key` from your computer. Run the Deploy workflow (Actions › Deploy › Run workflow), and approve it.
 4. After the first push, set the `mail` package in GHCR to public, or keep it private. The deploy logs in with the job token, so both work.
 
 ## Move the domain
@@ -60,3 +79,14 @@ docker compose logs -f app-a app-b   # app logs
 docker compose restart app-a         # restart one app container, then the other
 docker compose restart app-b
 ```
+
+## Change compose.yaml or the Caddyfile
+
+The deploy does not copy `compose.yaml` or the `Caddyfile`. A changed Compose file could mount the host into a container, so a push to `main` must not change it. After a change in the repository, copy the file by hand, and then load it:
+
+```sh
+scp deploy/Caddyfile deploy/compose.yaml ubuntu@<IP>:/opt/mail/
+ssh ubuntu@<IP> 'cd /opt/mail && docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile && docker compose up -d'
+```
+
+After a change of `deploy.sh`, copy it as in step 1 of "Connect GitHub Actions".

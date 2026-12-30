@@ -9,6 +9,7 @@ vi.mock("./oauth/microsoft.server", () => ({
   microsoftStoredSubject: vi.fn(),
 }));
 vi.mock("./accounts.server", () => ({
+  bumpSessionVersion: vi.fn(),
   createUser: vi.fn(),
   findAccountWorkspaces: vi.fn(),
   findSignIn: vi.fn(),
@@ -24,7 +25,7 @@ vi.mock("./accounts.server", () => ({
 }));
 
 const accounts = await import("./accounts.server");
-const { connectAccount, sharedMailboxError, signInWithIdentity } = await import("./auth.server");
+const { connectAccount, sharedMailboxError, signInWithIdentity, signOut } = await import("./auth.server");
 const { getSession, sessionStorage } = await import("./session.server");
 
 const mocked = vi.mocked(accounts);
@@ -115,5 +116,23 @@ describe("connectAccount", () => {
     const response = await connectAccount(session, input);
     expect(response.headers.get("Location")).toBe("/mail/all/inbox");
     expect(mocked.upsertAccount).toHaveBeenCalledWith(expect.objectContaining({ userId: "bob", canSignIn: false }));
+  });
+});
+
+describe("signOut", () => {
+  it("makes all the session cookies of the workspace invalid, so a copy of the cookie stops working", async () => {
+    const session = await newSession();
+    session.set("userId", "alice");
+    session.set("version", 0);
+    const cookie = await sessionStorage.commitSession(session);
+    const response = await signOut(new Request("https://mail.test/logout", { method: "POST", headers: { Cookie: cookie } }));
+    expect(mocked.bumpSessionVersion).toHaveBeenCalledWith("alice");
+    expect(response.headers.get("Location")).toBe("/welcome");
+  });
+
+  it("does not change a workspace for a cookie that is not valid now", async () => {
+    mocked.resolveUser.mockResolvedValue(undefined);
+    await signOut(new Request("https://mail.test/logout", { method: "POST" }));
+    expect(mocked.bumpSessionVersion).not.toHaveBeenCalled();
   });
 });

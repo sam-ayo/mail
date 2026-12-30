@@ -4,6 +4,7 @@ import { isMailScope, MAIL_SCOPES } from "~/lib/agents";
 import { getAgentAuth } from "~/server/agent-auth.server";
 import { listAccounts, resolveUser, toSummary } from "~/server/accounts.server";
 import { getUserId } from "~/server/auth.server";
+import { limitedFormData } from "~/server/body.server";
 import { env } from "~/server/env.server";
 import type { Route } from "./+types/oauth.consent";
 
@@ -77,7 +78,7 @@ export async function action({ request }: Route.ActionArgs) {
   if (!session || !(await sameWorkspace(request, session.user.id))) {
     throw new Response("This browser logged in to another workspace. Connect the agent again.", { status: 409 });
   }
-  const form = await request.formData();
+  const form = await limitedFormData(request);
   // Use the HTTP handler, not the API functions. The consent endpoint runs the
   // authorize step again, and that step needs a request.
   const response = await getAgentAuth().handler(

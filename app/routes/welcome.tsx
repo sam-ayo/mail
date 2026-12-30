@@ -1,5 +1,6 @@
+import { useEffect } from "react";
 import { data, redirect } from "react-router";
-import { ErrorNote, HostedForm, ProviderButtons, ProviderLink, SignInCard } from "~/components/sign-in";
+import { ErrorNote, ProviderButtons, ProviderLink, SignInCard } from "~/components/sign-in";
 import { GoogleIcon, MicrosoftIcon } from "~/components/ui";
 import { getUserId } from "~/server/auth.server";
 import { oauthConfigured } from "~/server/env.server";
@@ -29,6 +30,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export default function Welcome({ loaderData }: Route.ComponentProps) {
   const { configured, error, last } = loaderData;
+  // This page shows only to a browser with no session. The service worker then removes the saved mail.
+  useEffect(() => {
+    navigator.serviceWorker?.controller?.postMessage({ type: "signed-out" });
+  }, []);
   const lastOAuth =
     last?.provider === "google" || last?.provider === "microsoft" ? { ...last, provider: last.provider } : undefined;
   return (
@@ -63,14 +68,6 @@ export default function Welcome({ loaderData }: Route.ComponentProps) {
       )}
 
       <ProviderButtons configured={configured} />
-
-      {configured.hosted && (
-        <HostedForm
-          label="Log in with a hosted address"
-          email={last?.provider === "hosted" ? last.email : undefined}
-          open={last?.provider === "hosted"}
-        />
-      )}
     </SignInCard>
   );
 }
