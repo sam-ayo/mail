@@ -34,7 +34,6 @@ import {
 import { userContext } from "~/server/context";
 import { feedbackConfigured } from "~/server/feedback.server";
 import { closeImapConnection } from "~/server/providers/imap.server";
-import { resetDemoAccount } from "~/server/providers/demo.server";
 import {
   addImportantSender,
   aiSortingConfigured,
@@ -100,7 +99,6 @@ export async function action({ request, context }: Route.ActionArgs) {
       // Only an account of this workspace. Another ID must not touch the connections of another workspace.
       if (await deleteAccount(user.id, accountId)) {
         closeImapConnection(accountId);
-        resetDemoAccount(accountId);
       }
       return { removed: accountId };
     case "signIn": {

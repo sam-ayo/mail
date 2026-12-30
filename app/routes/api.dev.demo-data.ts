@@ -11,7 +11,7 @@ export async function action({ request }: Route.ActionArgs) {
   const form = await request.formData();
   const dataset: DemoDataset = form.get("dataset") === "worst" ? "worst" : "demo";
   for (const account of await listAccounts(userId)) {
-    if (account.provider === "demo") setDemoDataset(account.id, dataset);
+    if (account.provider === "demo") await setDemoDataset(account.id, dataset);
   }
   return { dataset };
 }

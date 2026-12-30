@@ -2,12 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Address, MailboxFolder, Message, ProviderKind, Thread, ThreadAction, ThreadCategory, ThreadSummary, Unsubscribe } from "~/lib/mail";
 import { isSortedFolder } from "~/lib/mail";
 import type { Account, DemoCredentials } from "../accounts.server";
+import { query, queryOne, transaction } from "../db.server";
 import { snippetFromText } from "../util.server";
 import type { ListOptions, MailProvider, OutgoingMessage, ThreadPage } from "./types";
 import { ProviderError } from "./types";
 
-// The demo provider keeps sample mail in memory. It shows the app with no
-// OAuth setup, and it resets when the server restarts.
+// The demo provider keeps sample mail in the database (demo_mailboxes), so all
+// server instances show the same mail. It shows the app with no OAuth setup.
 
 type Location = "inbox" | "sent" | "drafts" | "archive" | "spam" | "trash";
 
@@ -589,27 +590,24 @@ const SENT_SEEDS = [
   },
 ];
 
-// Keep the sample mail across Vite reloads in development.
-const globalDemo = globalThis as unknown as { __demoStores?: Map<string, Map<string, DemoThread>> };
-const stores = (globalDemo.__demoStores ??= new Map<string, Map<string, DemoThread>>());
-
 export type DemoDataset = "demo" | "worst";
 
+// Keep the choice across Vite reloads in development.
 const globalDatasets = globalThis as unknown as { __demoDatasets?: Map<string, DemoDataset> };
 const datasets = (globalDatasets.__demoDatasets ??= new Map<string, DemoDataset>());
 
 /** Development only: swap the sample mail for an account, and reseed it. */
-export function setDemoDataset(accountId: string, dataset: DemoDataset) {
+export async function setDemoDataset(accountId: string, dataset: DemoDataset) {
   datasets.set(accountId, dataset);
-  stores.delete(accountId);
+  await query("DELETE FROM demo_mailboxes WHERE account_id = $1", [accountId]);
 }
 
 export function getDemoDataset(accountId: string): DemoDataset {
   return datasets.get(accountId) ?? "demo";
 }
 
-// Each server instance seeds its own copy of the sample mail. The IDs come
-// from the account ID, so a list from one instance opens on another.
+// The IDs of the sample mail come from the account ID, so a link to a
+// conversation still opens after the account gets its sample mail again.
 function seededIds(accountId: string) {
   let count = 0;
   return () => {
@@ -703,13 +701,70 @@ function seed(account: Account) {
   return threads;
 }
 
-function store(account: Account) {
-  let threads = stores.get(account.id);
-  if (!threads) {
-    threads = seed(account);
-    stores.set(account.id, threads);
+/** The largest demo mailbox, in characters of JSON. Anyone can open a demo, so the database needs a limit. */
+const MAX_MAILBOX_SIZE = 8_000_000;
+
+function serialize(threads: Map<string, DemoThread>) {
+  return JSON.stringify(
+    [...threads.values()].map((thread) => ({
+      ...thread,
+      attachments: [...thread.attachments].map(([id, file]) => [id, { ...file, data: file.data.toString("base64") }]),
+    })),
+  );
+}
+
+function parse(mailbox: string) {
+  type Stored = Omit<DemoThread, "attachments"> & {
+    attachments: [string, { filename: string; mimeType: string; data: string }][];
+  };
+  return new Map(
+    (JSON.parse(mailbox) as Stored[]).map((thread): [string, DemoThread] => [
+      thread.id,
+      {
+        ...thread,
+        attachments: new Map(
+          thread.attachments.map(([id, file]) => [id, { ...file, data: Buffer.from(file.data, "base64") }]),
+        ),
+      },
+    ]),
+  );
+}
+
+/** The mail of a demo account. The first read stores the sample mail. */
+async function load(account: Account) {
+  const read = () =>
+    queryOne<{ mailbox: string }>("SELECT mailbox FROM demo_mailboxes WHERE account_id = $1", [account.id]);
+  let row = await read();
+  if (!row) {
+    // Two first reads can come at the same time. Both then use the mail that was stored first.
+    await query("INSERT INTO demo_mailboxes (account_id, mailbox) VALUES ($1, $2) ON CONFLICT DO NOTHING", [
+      account.id,
+      serialize(seed(account)),
+    ]);
+    row = await read();
   }
-  return threads;
+  if (!row) throw new ProviderError("Account not found", 404);
+  return parse(row.mailbox);
+}
+
+/** Changes the mail of a demo account. The row lock makes changes from two requests run one after the other. */
+async function change<T>(account: Account, edit: (threads: Map<string, DemoThread>) => T) {
+  await load(account);
+  return transaction(async (client) => {
+    const { rows } = await client.query<{ mailbox: string }>(
+      "SELECT mailbox FROM demo_mailboxes WHERE account_id = $1 FOR UPDATE",
+      [account.id],
+    );
+    if (!rows[0]) throw new ProviderError("Account not found", 404);
+    const threads = parse(rows[0].mailbox);
+    const result = edit(threads);
+    const mailbox = serialize(threads);
+    if (mailbox.length > MAX_MAILBOX_SIZE && mailbox.length > rows[0].mailbox.length) {
+      throw new ProviderError("The demo mailbox is full. Send a smaller file.", 413);
+    }
+    await client.query("UPDATE demo_mailboxes SET mailbox = $2 WHERE account_id = $1", [account.id, mailbox]);
+    return result;
+  });
 }
 
 function matches(thread: DemoThread, folder: MailboxFolder, myEmail: string) {
@@ -724,10 +779,9 @@ function matches(thread: DemoThread, folder: MailboxFolder, myEmail: string) {
 }
 
 export function createDemoProvider(account: Account): MailProvider {
-  const threads = store(account);
   const me: Address = { name: account.name || "You", email: account.email };
 
-  function find(threadId: string) {
+  function find(threads: Map<string, DemoThread>, threadId: string) {
     const thread = threads.get(threadId);
     if (!thread) throw new ProviderError("Conversation not found", 404);
     return thread;
@@ -759,6 +813,7 @@ export function createDemoProvider(account: Account): MailProvider {
   return {
     async listThreads({ folder, unread, query, allMail, cursor, limit }: ListOptions): Promise<ThreadPage> {
       const needle = query?.toLowerCase();
+      const threads = await load(account);
       const all = [...threads.values()]
         .filter((thread) =>
           allMail ? thread.location !== "spam" && thread.location !== "trash" : matches(thread, folder, account.email),
@@ -784,8 +839,8 @@ export function createDemoProvider(account: Account): MailProvider {
     },
 
     async getThread(threadId: string): Promise<Thread> {
-      const thread = find(threadId);
-      const messages = structuredClone(thread.messages);
+      const thread = find(await load(account), threadId);
+      const { messages } = thread;
       if (thread.location === "drafts") messages.forEach((m) => (m.draftId = thread.id));
       return {
         accountId: account.id,
@@ -798,128 +853,136 @@ export function createDemoProvider(account: Account): MailProvider {
     },
 
     async modifyThread(threadId: string, action: ThreadAction) {
-      const thread = find(threadId);
-      const last = thread.messages[thread.messages.length - 1];
-      switch (action) {
-        case "archive":
-        case "trash":
-        case "spam":
-          thread.location = action;
-          break;
-        case "inbox":
-          thread.location = "inbox";
-          break;
-        case "star":
-          last.starred = true;
-          break;
-        case "unstar":
-          thread.messages.forEach((m) => (m.starred = false));
-          break;
-        case "read":
-          thread.messages.forEach((m) => (m.unread = false));
-          break;
-        case "unread":
-          last.unread = true;
-          break;
-      }
+      await change(account, (threads) => {
+        const thread = find(threads, threadId);
+        const last = thread.messages[thread.messages.length - 1];
+        switch (action) {
+          case "archive":
+          case "trash":
+          case "spam":
+            thread.location = action;
+            break;
+          case "inbox":
+            thread.location = "inbox";
+            break;
+          case "star":
+            last.starred = true;
+            break;
+          case "unstar":
+            thread.messages.forEach((m) => (m.starred = false));
+            break;
+          case "read":
+            thread.messages.forEach((m) => (m.unread = false));
+            break;
+          case "unread":
+            last.unread = true;
+            break;
+        }
+      });
     },
 
     async send(message: OutgoingMessage, options?: { draftId?: string }) {
-      if (options?.draftId && threads.get(options.draftId)?.location === "drafts") threads.delete(options.draftId);
-      const existing =
-        message.reply?.kind === "reply" ? threads.get(message.reply.threadId) : undefined;
-      const id = existing?.id ?? randomUUID();
-      const thread: DemoThread = existing ?? {
-        id,
-        location: "sent",
-        messages: [],
-        attachments: new Map(),
-      };
-      const sent: Message = {
-        id: randomUUID(),
-        threadId: id,
-        from: me,
-        to: message.to,
-        cc: message.cc,
-        bcc: message.bcc,
-        replyTo: [],
-        subject: message.subject,
-        date: new Date().toISOString(),
-        snippet: snippetFromText(message.text),
-        text: message.text,
-        html: message.html,
-        unread: false,
-        starred: false,
-        attachments: [],
-        messageIdHeader: `<${randomUUID()}@demo.local>`,
-      };
-      for (const attachment of message.attachments) {
-        const attachmentId = randomUUID();
-        thread.attachments.set(attachmentId, {
-          filename: attachment.filename,
-          mimeType: attachment.contentType,
-          data: attachment.content,
-        });
-        sent.attachments.push({
-          id: attachmentId,
-          filename: attachment.filename,
-          mimeType: attachment.contentType,
-          size: attachment.content.length,
-          inline: false,
-        });
-      }
-      thread.messages.push(sent);
-      threads.set(id, thread);
+      await change(account, (threads) => {
+        if (options?.draftId && threads.get(options.draftId)?.location === "drafts") threads.delete(options.draftId);
+        const existing =
+          message.reply?.kind === "reply" ? threads.get(message.reply.threadId) : undefined;
+        const id = existing?.id ?? randomUUID();
+        const thread: DemoThread = existing ?? {
+          id,
+          location: "sent",
+          messages: [],
+          attachments: new Map(),
+        };
+        const sent: Message = {
+          id: randomUUID(),
+          threadId: id,
+          from: me,
+          to: message.to,
+          cc: message.cc,
+          bcc: message.bcc,
+          replyTo: [],
+          subject: message.subject,
+          date: new Date().toISOString(),
+          snippet: snippetFromText(message.text),
+          text: message.text,
+          html: message.html,
+          unread: false,
+          starred: false,
+          attachments: [],
+          messageIdHeader: `<${randomUUID()}@demo.local>`,
+        };
+        for (const attachment of message.attachments) {
+          const attachmentId = randomUUID();
+          thread.attachments.set(attachmentId, {
+            filename: attachment.filename,
+            mimeType: attachment.contentType,
+            data: attachment.content,
+          });
+          sent.attachments.push({
+            id: attachmentId,
+            filename: attachment.filename,
+            mimeType: attachment.contentType,
+            size: attachment.content.length,
+            inline: false,
+          });
+        }
+        thread.messages.push(sent);
+        threads.set(id, thread);
 
-      // A message to yourself arrives in the inbox, so you can try the full loop.
-      const toSelf = [...message.to, ...message.cc].some(
-        (a) => a.email.toLowerCase() === account.email.toLowerCase(),
-      );
-      if (toSelf && !existing) {
-        const copyId = randomUUID();
-        threads.set(copyId, {
-          id: copyId,
-          location: "inbox",
-          messages: [{ ...structuredClone(sent), id: randomUUID(), threadId: copyId, unread: true }],
-          attachments: new Map(thread.attachments),
-          category: "important",
-        });
-      }
+        // A message to yourself arrives in the inbox, so you can try the full loop.
+        const toSelf = [...message.to, ...message.cc].some(
+          (a) => a.email.toLowerCase() === account.email.toLowerCase(),
+        );
+        if (toSelf && !existing) {
+          const copyId = randomUUID();
+          threads.set(copyId, {
+            id: copyId,
+            location: "inbox",
+            messages: [{ ...structuredClone(sent), id: randomUUID(), threadId: copyId, unread: true }],
+            attachments: new Map(thread.attachments),
+            category: "important",
+          });
+        }
+      });
     },
 
     // A demo draft is a conversation of its own in Drafts.
     async saveDraft(message: OutgoingMessage, draftId?: string) {
-      const id = draftId && threads.get(draftId)?.location === "drafts" ? draftId : randomUUID();
-      const draft: Message = {
-        id,
-        threadId: id,
-        from: me,
-        to: message.to,
-        cc: message.cc,
-        bcc: message.bcc,
-        replyTo: [],
-        subject: message.subject,
-        date: new Date().toISOString(),
-        snippet: snippetFromText(message.text),
-        text: message.text,
-        html: message.html,
-        unread: false,
-        starred: false,
-        attachments: [],
-        references: message.reply?.messageIdHeader
-          ? [...(message.reply.references ?? []), message.reply.messageIdHeader]
-          : undefined,
-      };
-      threads.set(id, { id, location: "drafts", messages: [draft], attachments: new Map() });
-      return { draftId: id };
+      return change(account, (threads) => {
+        const id = draftId && threads.get(draftId)?.location === "drafts" ? draftId : randomUUID();
+        const draft: Message = {
+          id,
+          threadId: id,
+          from: me,
+          to: message.to,
+          cc: message.cc,
+          bcc: message.bcc,
+          replyTo: [],
+          subject: message.subject,
+          date: new Date().toISOString(),
+          snippet: snippetFromText(message.text),
+          text: message.text,
+          html: message.html,
+          unread: false,
+          starred: false,
+          attachments: [],
+          references: message.reply?.messageIdHeader
+            ? [...(message.reply.references ?? []), message.reply.messageIdHeader]
+            : undefined,
+        };
+        threads.set(id, { id, location: "drafts", messages: [draft], attachments: new Map() });
+        return { draftId: id };
+      });
     },
 
     async deleteDraft(draftId: string) {
-      if (threads.get(draftId)?.location === "drafts") threads.delete(draftId);
+      await change(account, (threads) => {
+        if (threads.get(draftId)?.location === "drafts") threads.delete(draftId);
+      });
     },
 
     async getAttachment(messageId: string, attachmentId: string) {
-      for (const thread of threads.values()) {
+      for (const thread of (await load(account)).values()) {
         if (!thread.messages.some((m) => m.id === messageId)) continue;
         const attachment = thread.attachments.get(attachmentId);
         if (attachment) return attachment;
@@ -928,7 +991,7 @@ export function createDemoProvider(account: Account): MailProvider {
     },
 
     async inboxUnread(limit: number) {
-      const unread = [...threads.values()].filter(
+      const unread = [...(await load(account)).values()].filter(
         (thread) => thread.location === "inbox" && thread.messages.some((m) => m.unread),
       );
       return {
@@ -937,8 +1000,4 @@ export function createDemoProvider(account: Account): MailProvider {
       };
     },
   };
-}
-
-export function resetDemoAccount(accountId: string) {
-  stores.delete(accountId);
 }
