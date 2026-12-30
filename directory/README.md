@@ -40,7 +40,7 @@ A ChatGPT subscription does not cover this. The submission uses the [OpenAI plat
 The same steps work for both directories.
 
 1. Add the connector, and click Connect. A browser window opens at the mail by samayo sign-in page.
-2. Click **Sign in with the review password**, and enter the review password.
+2. Click **Log in with the review password**, enter the review password, and click **Sign in**.
 3. On the consent page, click **Allow**.
 
 The reviewer gets a new workspace with three accounts of sample mail: a custom domain (alex@northwind.io), a Gmail-style account, and an Outlook-style account. Each sign-in gets its own workspace. These demo accounts send nothing: a sent email only goes to the Sent folder. There is no MFA and no email code.

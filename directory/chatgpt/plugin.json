@@ -68,13 +68,13 @@
               "description": "Write a reply that the user edits and sends",
               "prompt": "Reply to Maya that Thursday works and that I'll take the inbox section.",
               "tools_triggered": "search_threads, compose_message, send_message",
-              "expected_behavior": "compose_message shows the reply in the chat, addressed to Maya Chen, with the subject \"Re: Q4 roadmap review…\". Nothing is sent until the reviewer presses Send in the view, which calls send_message. A demo account puts the sent reply only in its Sent folder."
+              "expected_behavior": "compose_message shows the reply in the chat, addressed to Maya Chen, with the subject of the original email. Nothing is sent until the reviewer presses Send in the view, which calls send_message. A demo account puts the sent reply only in its Sent folder."
             },
             {
               "description": "Archive newsletters",
               "prompt": "Archive the newsletter about incident reviews.",
               "tools_triggered": "search_threads, modify_threads",
-              "expected_behavior": "Finds \"How the best teams run incident reviews\", asks for confirmation, and archives it with modify_threads (action archive)."
+              "expected_behavior": "Finds \"How the best teams run incident reviews\", and archives it with modify_threads (action archive). ChatGPT can ask for confirmation first."
             }
           ],
           "negative": [
