@@ -480,3 +480,42 @@ describe("tool list", () => {
     ]);
   });
 });
+
+describe("the URI of the compose view", () => {
+  async function readView(uri: string, headers: Record<string, string> = {}) {
+    const response = await server.fetch(
+      new Request("http://localhost:5180/mcp", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-token",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-06-18",
+          ...headers,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri } }),
+      }),
+    );
+    const raw = await response.text();
+    return JSON.parse(raw.startsWith("{") ? raw : raw.split("\n").find((line) => line.startsWith("data:"))!.slice(5));
+  }
+  async function currentUri() {
+    const tool = (await listTools()).find(({ name }) => name === "compose_message");
+    return (tool!._meta as { ui: { resourceUri: string } }).ui.resourceUri;
+  }
+
+  it("comes from the content of the view, so a deploy with the same view keeps it", async () => {
+    expect(await currentUri()).toBe("ui://views/compose-message-ac8021da0bfadcee.html");
+  });
+
+  it("opens the current view for the URI of an older deploy", async () => {
+    const [content] = (await readView(await currentUri())).result.contents;
+    for (const old of ["ui://views/compose-message-0123456789abcdef.html", "ui://views/compose-message.html"]) {
+      expect((await readView(old)).result.contents[0]).toEqual({ ...content, uri: old });
+    }
+  });
+
+  it("does not open an unknown view", async () => {
+    expect((await readView("ui://views/other-0123456789abcdef.html")).error).toBeTruthy();
+  });
+});

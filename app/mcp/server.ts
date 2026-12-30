@@ -39,6 +39,7 @@ import { createSendLink } from "~/server/send-link.server";
 import { htmlToText } from "~/server/sanitize.server";
 import { setCategories, withCategories } from "~/server/triage.server";
 import { errorMessage, mapLimit } from "~/server/util.server";
+import { keepViewUris } from "./view-versions";
 
 /**
  * The MCP server that gives AI agents the mail of a workspace. mcp-use runs
@@ -786,5 +787,7 @@ export const sendFeedback = feedbackConfigured()
         }),
     )
   : null;
+
+keepViewUris(server);
 
 export default server;
